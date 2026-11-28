@@ -46,9 +46,12 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--ardupilot", default=os.environ.get("ARDUPILOT", "~/ardupilot"))
     ap.add_argument("--model", default="sitl")
+    ap.add_argument("--sitl", help="ArduCopter SITL binary for the JSON backend (required on Windows)")
+    ap.add_argument("--copter-parm", help="path to copter.parm (default: from --ardupilot)")
     a = ap.parse_args()
     work = tempfile.mkdtemp(prefix="gym_")
-    env = ApEmbedHoverEnv(ardupilot=a.ardupilot, model=a.model, target_alt=3.0, workdir=work)
+    env = ApEmbedHoverEnv(ardupilot=a.ardupilot, model=a.model, target_alt=3.0, workdir=work,
+                          sitl_exe=a.sitl, copter_parm=a.copter_parm)
     try:
         t0 = time.time()
         actions, traj, ret, info = episode(env)

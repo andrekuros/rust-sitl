@@ -92,18 +92,30 @@ pub struct HitlLink<S: Read + Write> {
     io: S,
     dec: Decoder,
     last_fw_us: Option<u64>,
+    /// a 0-byte read is a timeout (Windows COM ports), not end of stream
+    zero_read_is_timeout: bool,
     pub frames: u64,
     pub max_substeps: u32,
 }
 
 impl<S: Read + Write> HitlLink<S> {
+    /// For streams where a 0-byte read means the peer closed (TCP, Unix serial).
     pub fn new(io: S) -> Self {
         Self {
             io,
             dec: Decoder::default(),
             last_fw_us: None,
+            zero_read_is_timeout: false,
             frames: 0,
             max_substeps: 0,
+        }
+    }
+
+    /// For Windows COM ports, whose reads return 0 bytes on timeout.
+    pub fn new_serial(io: S) -> Self {
+        Self {
+            zero_read_is_timeout: cfg!(windows),
+            ..Self::new(io)
         }
     }
 
@@ -145,10 +157,15 @@ impl<S: Read + Write> HitlLink<S> {
                 self.frames += 1;
                 on_state(&state, &frame);
             }
-            let k = self.io.read(&mut buf)?;
-            if k == 0 {
-                return Ok(());
-            }
+            let k = match self.io.read(&mut buf) {
+                Ok(0) if self.zero_read_is_timeout => continue,
+                Ok(0) => return Ok(()),
+                Ok(k) => k,
+                Err(e) if e.kind() == io::ErrorKind::TimedOut && self.zero_read_is_timeout => {
+                    continue
+                }
+                Err(e) => return Err(e),
+            };
             self.dec.push(&buf[..k]);
         }
     }

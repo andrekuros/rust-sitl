@@ -6,8 +6,12 @@ on:
 
 jobs:
   rust:
-    name: Rust (fmt, clippy, tests)
-    runs-on: ubuntu-latest
+    name: Rust (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     defaults:
       run:
         working-directory: rust/ap-embed
@@ -21,9 +25,11 @@ jobs:
           workspaces: rust/ap-embed
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
-      # 33 tests incl. C/Rust ABI layout, FP-trap safety, MAVLink vs pymavlink bytes;
-      # the embedded examples need an ArduPilot build and are not built here
+      # tests incl. C/Rust ABI layout (skipped without a C compiler), FP-trap
+      # safety (Linux), MAVLink vs pymavlink bytes, JSON/HITL/web links
       - run: cargo test
+      # every example that doesn't need the firmware linked in
+      - run: cargo build --release --examples
 
   python:
     name: Python (flake8)

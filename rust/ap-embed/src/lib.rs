@@ -21,6 +21,7 @@ pub mod models;
 pub mod px4_link;
 pub mod quad;
 pub mod scenario;
+pub mod serial;
 pub mod web;
 
 use ffi::{ApEmbedVtable, ApServoFrame, ApVehicleState, AP_EMBED_ABI_VERSION};

@@ -1,0 +1,5 @@
+# Windows launchers and readme need CRLF line endings
+*.bat text eol=crlf
+windows/README-Windows.txt text eol=crlf
+# binary test vector
+*.bin binary

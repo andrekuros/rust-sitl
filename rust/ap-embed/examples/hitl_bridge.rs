@@ -1,7 +1,8 @@
 //! Hardware-in-the-loop bridge: Rust physics for a flight controller running
 //! ArduPilot's `EmbedSerial` backend (Simulation-on-Hardware).
 //!
-//!   hitl_bridge --serial /dev/ttyACM1 [--baud 2000000]     # real board
+//!   hitl_bridge --serial /dev/ttyACM1 [--baud 2000000]     # real board (Linux)
+//!   hitl_bridge --serial COM5 [--baud 2000000]             # real board (Windows)
 //!   hitl_bridge --tcp 127.0.0.1:5765                        # SITL stand-in
 //!   options: [--model sitl|indoor] [--timeline hop|sysid|flow|file]
 //!            [--web addr|off] [--trace truth.csv]
@@ -108,19 +109,12 @@ fn main() -> std::io::Result<()> {
         );
         r
     } else if let Some(dev) = serial {
-        // raw 8N1 at the requested baud (USB CDC ignores the baud)
-        let st = std::process::Command::new("stty")
-            .args(["-F", &dev, &baud, "raw", "-echo", "-hupcl"])
-            .status()?;
-        if !st.success() {
-            eprintln!("[hitl_bridge] warning: stty failed; is {dev} a serial device?");
-        }
-        let port = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(&dev)?;
-        eprintln!("[hitl_bridge] serving physics on {dev}");
-        let mut link = HitlLink::new(port);
+        // raw 8N1 at the requested baud (USB CDC ignores the baud);
+        // /dev/ttyUSB0 on Linux, COM5 on Windows
+        let baud: u32 = baud.parse().map_err(std::io::Error::other)?;
+        let port = ap_embed::serial::open(&dev, baud)?;
+        eprintln!("[hitl_bridge] serving physics on {dev} at {baud} baud");
+        let mut link = HitlLink::new_serial(port);
         let r = link.run(physics.as_mut(), dt, &mut log);
         eprintln!(
             "[hitl_bridge] {} frames (max substeps {}), {:?}",

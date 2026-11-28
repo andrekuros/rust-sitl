@@ -12,6 +12,10 @@ link = []
 
 [dependencies]
 
+# Windows only: COM-port configuration for the HITL bridge (src/serial.rs)
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Devices_Communication"] }
+
 [[example]]
 name = "hover"
 required-features = ["link"]
@@ -20,6 +24,3 @@ required-features = ["link"]
 name = "scenario"
 required-features = ["link"]
 
-[[example]]
-name = "gym_server"
-required-features = ["link"]

@@ -73,6 +73,23 @@ pub fn encode_state(s: &VehicleState) -> String {
     if s.valid_mask & crate::ffi::HAS_AIRSPEED != 0 {
         let _ = write!(out, ",\"airspeed\":{}", s.airspeed_mps);
     }
+    // RC receiver input (SIM_JSON takes up to 12 channels, in PWM)
+    if s.valid_mask & crate::ffi::HAS_RC != 0 {
+        let n = s.rc_pwm.iter().take(12).take_while(|&&p| p != 0).count();
+        if n > 0 {
+            out.push_str(",\"rc\":{");
+            for (i, p) in s.rc_pwm[..n].iter().enumerate() {
+                let _ = write!(
+                    out,
+                    "{}\"rc_{}\":{}",
+                    if i > 0 { "," } else { "" },
+                    i + 1,
+                    p
+                );
+            }
+            out.push('}');
+        }
+    }
     out.push_str("}\n");
     out
 }
@@ -194,6 +211,20 @@ mod tests {
             assert!(j.contains(key), "missing {key} in {j}");
         }
         assert!(j.ends_with("}\n"));
+    }
+
+    #[test]
+    fn encodes_rc_channels() {
+        let mut s = VehicleState {
+            valid_mask: crate::ffi::HAS_RC,
+            ..Default::default()
+        };
+        s.rc_pwm[..3].copy_from_slice(&[1500, 1400, 1000]);
+        let j = encode_state(&s);
+        assert!(
+            j.contains("\"rc\":{\"rc_1\":1500,\"rc_2\":1400,\"rc_3\":1000}"),
+            "{j}"
+        );
     }
 
     #[test]

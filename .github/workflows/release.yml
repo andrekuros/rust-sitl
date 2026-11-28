@@ -1,0 +1,218 @@
+name: Release packages
+
+# Builds the Windows package (patched ArduCopter SITL via Cygwin + Rust tools)
+# and the browser build, flight-tests the Windows package on Windows, and on a
+# version tag attaches both zips to a GitHub release.
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+env:
+  ARDUPILOT_REF: caa5f0d2725b1f1ccffce2c209bc8199f9502a62   # base of ardupilot/patches
+
+permissions:
+  contents: read
+
+jobs:
+  ardupilot-windows:
+    name: ArduCopter SITL for Windows (Cygwin)
+    runs-on: windows-latest
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          path: rust-sitl
+      - uses: actions/checkout@v4
+        with:
+          repository: ArduPilot/ardupilot
+          ref: ${{ env.ARDUPILOT_REF }}
+          path: ardupilot
+          submodules: recursive
+      - name: Apply the rust-sitl patch series
+        shell: bash
+        working-directory: ardupilot
+        run: git -c user.name=ci -c user.email=ci@localhost am ../rust-sitl/ardupilot/patches/*.patch
+      # same toolchain as ArduPilot's own .github/workflows/cygwin_build.yml
+      - uses: cygwin/cygwin-install-action@v6
+        with:
+          packages: cygwin64 gcc-g++=13.4.0-1 ccache python312 python312-pip git procps gettext
+          add-to-path: false
+      - name: Build ArduCopter
+        shell: C:\cygwin\bin\bash.exe -eo pipefail '{0}'
+        run: |
+          export PATH=/usr/local/bin:/usr/bin:$(cygpath ${SYSTEMROOT})/system32
+          cd "$(cygpath -u "$GITHUB_WORKSPACE")/ardupilot"
+          git config --global --add safe.directory "$PWD"
+          python3 -m pip install --progress-bar off empy==3.3.4 pexpect dronecan
+          python3 ./waf --color yes --toolchain x86_64-pc-cygwin --board sitl configure
+          python3 ./waf copter
+          OUT=../artifacts/ardupilot
+          mkdir -p $OUT
+          cp -v build/sitl/bin/arducopter $OUT/ArduCopter.elf.exe
+          cygcheck $OUT/ArduCopter.elf.exe | grep -oP 'cyg[^\s\\/]+\.dll' | sort -u | while read -r d; do cp -v /usr/bin/$d $OUT/; done
+          cp -v Tools/autotest/default_params/copter.parm ../artifacts/copter.parm
+          git log -3 --format='%H %an %s' > $OUT/git.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ardupilot-windows
+          path: artifacts
+
+  rust-windows:
+    name: Rust tools for Windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust/ap-embed
+      - name: Build
+        shell: bash
+        working-directory: rust/ap-embed
+        run: |
+          cargo build --release --examples
+          mkdir -p ../../out/bin
+          for e in json_hover gym_server hitl_bridge px4_hover serve_web; do
+            cp target/release/examples/$e.exe ../../out/bin/
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rust-windows
+          path: out
+
+  browser:
+    name: Browser build (WebAssembly)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: rust-sitl
+      - uses: actions/checkout@v4
+        with:
+          repository: ArduPilot/ardupilot
+          ref: ${{ env.ARDUPILOT_REF }}
+          path: ardupilot
+          submodules: recursive
+      - name: Apply the rust-sitl patch series
+        working-directory: ardupilot
+        run: git -c user.name=ci -c user.email=ci@localhost am ../rust-sitl/ardupilot/patches/*.patch
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install empy==3.3.4 pexpect future
+      - uses: mymindstorm/setup-emsdk@v14
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rust-src
+          targets: wasm32-unknown-emscripten
+      - name: ArduCopter for the wasm board
+        working-directory: ardupilot
+        run: ./waf configure --board wasm && ./waf copter
+      - name: Rust physics for Emscripten
+        working-directory: rust-sitl/rust/ap-embed-wasm
+        env:
+          RUSTFLAGS: "-C target-feature=+atomics,+bulk-memory,+mutable-globals"
+        run: cargo build -Zbuild-std=std,panic_abort --target wasm32-unknown-emscripten --release
+      - name: Link and collect
+        run: rust-sitl/scripts/link_wasm.sh ardupilot out/web-wasm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-wasm
+          path: out
+
+  package:
+    name: Assemble packages
+    needs: [ardupilot-windows, rust-windows, browser]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4   # .gitattributes gives the .bat files CRLF
+      - uses: actions/download-artifact@v4
+        with:
+          path: dl
+      - name: Windows package
+        run: |
+          P=pkg/rust-sitl-windows
+          mkdir -p $P/params $P/python
+          cp -r dl/ardupilot-windows/ardupilot $P/
+          cp dl/ardupilot-windows/copter.parm $P/params/
+          cp -r dl/rust-windows/bin $P/
+          cp -r dl/web-wasm/web-wasm $P/
+          cp params/*.parm $P/params/
+          cp python/*.py scripts/sysid.py scripts/compare_traces.py scripts/check_flight_log.py \
+             scripts/trace_summary.py scripts/det_compare.py scripts/flight_test.py $P/python/
+          cp windows/*.bat windows/README-Windows.txt LICENSE $P/
+          (cd pkg && zip -qr ../rust-sitl-windows-x64.zip rust-sitl-windows)
+      - name: Browser package
+        run: |
+          B=pkg/rust-sitl-browser
+          mkdir -p $B
+          cp -r dl/web-wasm/web-wasm/* $B/
+          cp scripts/serve_wasm.py LICENSE $B/
+          (cd pkg && zip -qr ../rust-sitl-browser.zip rust-sitl-browser)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: "*.zip"
+
+  smoke-test-windows:
+    name: Fly the Windows package on Windows
+    needs: package
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+      - shell: pwsh
+        run: Expand-Archive rust-sitl-windows-x64.zip -DestinationPath .
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pymavlink numpy gymnasium
+      - name: Scripted flight (what 2-Scripted-flight.bat runs)
+        shell: pwsh
+        working-directory: rust-sitl-windows
+        run: |
+          New-Item -ItemType Directory -Force sim-work | Out-Null
+          $phys = Start-Process bin\json_hover.exe -ArgumentList '--model','sitl','--timeline','hop','--web','off' -PassThru -NoNewWindow -RedirectStandardError physics.log
+          Push-Location sim-work
+          $ap = Start-Process ..\ardupilot\ArduCopter.elf.exe -ArgumentList '--model','JSON','--home','-23.2096,-45.8758,600,0','-w','--defaults','../params/copter.parm,../params/scenario.parm','--speedup','20','--serial0','udpclient:127.0.0.1:14599' -PassThru -NoNewWindow -RedirectStandardOutput ardupilot.log
+          Start-Sleep -Seconds 120
+          Stop-Process $ap -ErrorAction SilentlyContinue
+          Stop-Process $phys -ErrorAction SilentlyContinue
+          Pop-Location
+          Get-Content sim-work\ardupilot.log -Tail 15
+          python python\check_flight_log.py (Get-ChildItem sim-work\logs\*.BIN | Select-Object -First 1).FullName
+      - name: Gymnasium demo on the JSON backend
+        shell: pwsh
+        working-directory: rust-sitl-windows
+        run: python python\demo_gym.py --sitl ardupilot\ArduCopter.elf.exe --copter-parm params\copter.parm
+      - name: Browser package server answers with isolation headers
+        shell: pwsh
+        working-directory: rust-sitl-windows
+        run: |
+          $srv = Start-Process bin\serve_web.exe -ArgumentList 'web-wasm','--port','8123' -PassThru -NoNewWindow
+          Start-Sleep -Seconds 2
+          $r = Invoke-WebRequest http://127.0.0.1:8123/arducopter.wasm -UseBasicParsing
+          Stop-Process $srv
+          if ($r.Headers['Cross-Origin-Embedder-Policy'] -ne 'require-corp') { throw 'missing COEP header' }
+          if ($r.Headers['Content-Type'] -ne 'application/wasm') { throw 'wrong wasm MIME type' }
+          "serve_web OK: $($r.RawContentLength) bytes of wasm"
+
+  release:
+    name: GitHub release (tags only)
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: smoke-test-windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            rust-sitl-windows-x64.zip
+            rust-sitl-browser.zip
+          generate_release_notes: true
