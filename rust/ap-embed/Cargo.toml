@@ -1,0 +1,17 @@
+[package]
+name = "ap-embed"
+version = "0.1.0"
+edition = "2021"
+description = "Run ArduPilot SITL firmware in-process with Rust physics (sketch)"
+license = "GPL-3.0-or-later"
+
+[features]
+# Link against the ArduPilot firmware built with -DAP_MAIN=ap_main.
+# Without it the crate builds and tests on its own (no firmware).
+link = []
+
+[dependencies]
+
+[[example]]
+name = "hover"
+required-features = ["link"]

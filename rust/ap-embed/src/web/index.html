@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ap-embed — live vehicle</title>
+<style>
+  :root { --bg:#0f1115; --panel:#171a21; --line:#2a2f3a; --fg:#e6e8eb; --dim:#8b93a1; --acc:#4fb3ff; --ok:#4cd07d; --warn:#ffb547; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:13px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; display:grid; grid-template-columns: 1fr 320px; height:100vh; }
+  #view { position:relative; }
+  #view canvas { display:block; }
+  #badge { position:absolute; top:10px; left:12px; color:var(--dim); }
+  #badge b { color:var(--fg); }
+  aside { background:var(--panel); border-left:1px solid var(--line); padding:14px; overflow:auto; }
+  h2 { font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:var(--dim); margin:16px 0 6px; }
+  h2:first-child { margin-top:0; }
+  .grid { display:grid; grid-template-columns: auto 1fr; gap:2px 12px; }
+  .grid span:nth-child(odd) { color:var(--dim); }
+  .grid span:nth-child(even) { text-align:right; font-variant-numeric: tabular-nums; }
+  .bars { display:grid; grid-template-columns: repeat(4,1fr); gap:6px; align-items:end; height:90px; }
+  .bar { background:var(--line); position:relative; height:100%; border-radius:3px; overflow:hidden; }
+  .bar i { position:absolute; bottom:0; left:0; right:0; background:var(--acc); }
+  .bar em { position:absolute; top:2px; width:100%; text-align:center; font-style:normal; font-size:10px; color:var(--fg); }
+  #plot { width:100%; height:120px; background:#12151b; border:1px solid var(--line); border-radius:4px; }
+  .status { display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--warn); margin-right:6px; }
+  .status.live { background:var(--ok); }
+</style>
+</head>
+<body>
+<div id="view"><div id="badge"><span id="dot" class="status"></span><b>ap-embed</b> · ArduPilot firmware in-process · <span id="conn">connecting…</span></div></div>
+<aside>
+  <h2>Time</h2>
+  <div class="grid">
+    <span>sim time</span><span id="t">–</span>
+    <span>real-time factor</span><span id="rtf">–</span>
+    <span>physics frames</span><span id="frames">–</span>
+  </div>
+  <h2>Position (NED, m)</h2>
+  <div class="grid">
+    <span>altitude</span><span id="alt">–</span>
+    <span>rangefinder</span><span id="rng">–</span>
+    <span>north / east</span><span id="ne">–</span>
+    <span>speed</span><span id="spd">–</span>
+  </div>
+  <h2>Attitude (deg)</h2>
+  <div class="grid">
+    <span>roll</span><span id="roll">–</span>
+    <span>pitch</span><span id="pitch">–</span>
+    <span>yaw</span><span id="yaw">–</span>
+  </div>
+  <h2>Power</h2>
+  <div class="grid">
+    <span>battery</span><span id="bat">–</span>
+  </div>
+  <h2>Motors (PWM)</h2>
+  <div class="bars" id="bars"></div>
+  <h2>Altitude, last 30 s</h2>
+  <canvas id="plot" width="290" height="120"></canvas>
+</aside>
+
+<script type="importmap">{ "imports": { "three": "/three.module.js" } }</script>
+<script type="module">
+import * as THREE from 'three';
+
+// ---------- scene
+const view = document.getElementById('view');
+const renderer = new THREE.WebGLRenderer({ antialias:true });
+renderer.setPixelRatio(devicePixelRatio);
+view.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0f1115);
+const camera = new THREE.PerspectiveCamera(55, 1, 0.05, 500);
+scene.add(new THREE.HemisphereLight(0xdde6ff, 0x1a1d24, 1.2));
+const sun = new THREE.DirectionalLight(0xffffff, 1.4); sun.position.set(5,10,4); scene.add(sun);
+const grid = new THREE.GridHelper(100, 100, 0x3a4150, 0x22262f); scene.add(grid);
+const axes = new THREE.AxesHelper(1.0); scene.add(axes); // red=E, green=Up, blue=South
+
+// three.js frame: x=East, y=Up, z=South. NED->three: (n,e,d) -> (e,-d,-n)
+const C = (v) => new THREE.Vector3(v[1], -v[2], -v[0]);
+
+// quad built in three coords with nose along -z (north when yaw=0)
+const quad = new THREE.Group();
+const armMat = new THREE.MeshStandardMaterial({ color:0x9aa3b2, metalness:.3, roughness:.6 });
+const body = new THREE.Mesh(new THREE.BoxGeometry(0.12,0.05,0.16), new THREE.MeshStandardMaterial({ color:0x2b3242 }));
+quad.add(body);
+const nose = new THREE.Mesh(new THREE.ConeGeometry(0.03,0.08,12), new THREE.MeshStandardMaterial({ color:0xff6b4a }));
+nose.rotation.x = -Math.PI/2; nose.position.set(0,0,-0.12); quad.add(nose);
+// ArduCopter quad-X motor positions [forward, right]: 1 FR, 2 BL, 3 FL, 4 BR
+const motorPos = [[1,1],[-1,-1],[1,-1],[-1,1]];
+const arm = 0.175 / Math.SQRT2;
+const rotors = [];
+motorPos.forEach(([f,r], i) => {
+  const x = r*arm, z = -f*arm;
+  const a = new THREE.Mesh(new THREE.BoxGeometry(0.015,0.015,Math.hypot(x,z)), armMat);
+  a.position.set(x/2,0,z/2); a.lookAt(new THREE.Vector3(x,0,z).add(quad.position)); quad.add(a);
+  const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.07,0.07,0.004,28),
+    new THREE.MeshStandardMaterial({ color: i<2 ? 0x4fb3ff : 0x4cd07d, transparent:true, opacity:.55 }));
+  disc.position.set(x,0.03,z); quad.add(disc); rotors.push(disc);
+});
+const scale = 3; quad.scale.setScalar(scale); // visible at default zoom
+scene.add(quad);
+const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.35,32), new THREE.MeshBasicMaterial({ color:0x000000, transparent:true, opacity:.35 }));
+shadow.rotation.x = -Math.PI/2; shadow.position.y = 0.002; scene.add(shadow);
+const trailPts = []; const trailGeo = new THREE.BufferGeometry();
+const trail = new THREE.Line(trailGeo, new THREE.LineBasicMaterial({ color:0x4fb3ff })); scene.add(trail);
+
+function resize() {
+  const w = view.clientWidth, h = view.clientHeight;
+  renderer.setSize(w, h); camera.aspect = w/h; camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize); resize();
+
+// ---------- UI
+const $ = (id) => document.getElementById(id);
+const bars = $('bars');
+const barEls = [1,2,3,4].map(n => { const d = document.createElement('div'); d.className='bar'; d.innerHTML = `<i></i><em>M${n}</em>`; bars.appendChild(d); return d; });
+const plot = $('plot').getContext('2d');
+const hist = [];
+const deg = (r) => (r*180/Math.PI).toFixed(1);
+
+function euler(q) { // ArduPilot 321 euler from body->NED quaternion
+  const [w,x,y,z] = q;
+  return [Math.atan2(2*(w*x+y*z), 1-2*(x*x+y*y)),
+          Math.asin(Math.max(-1, Math.min(1, 2*(w*y-z*x)))),
+          Math.atan2(2*(w*z+x*y), 1-2*(y*y+z*z))];
+}
+
+let last = null, lastWall = 0, rtf = 0;
+function apply(s) {
+  const p = C(s.pos);
+  quad.position.copy(p);
+  // body->NED quaternion conjugated into three's frame: (w, C*v)
+  const [w,x,y,z] = s.q;
+  quad.quaternion.set(y, -z, -x, w);
+  shadow.position.x = p.x; shadow.position.z = p.z;
+  shadow.material.opacity = Math.max(.08, .4 - p.y*0.03);
+
+  trailPts.push(p.clone()); if (trailPts.length > 600) trailPts.shift();
+  trailGeo.setFromPoints(trailPts);
+
+  s.pwm.slice(0,4).forEach((v, i) => {
+    const f = Math.max(0, Math.min(1, (v-1000)/1000));
+    barEls[i].firstChild.style.height = (f*100).toFixed(0)+'%';
+    barEls[i].lastChild.textContent = v || '–';
+    rotors[i].rotation.y += f * 1.2;
+  });
+
+  const now = performance.now();
+  if (last && s.t > last.t) {
+    const inst = (s.t-last.t) / ((now-lastWall)/1000);
+    rtf = rtf ? rtf*0.9 + inst*0.1 : inst;
+  }
+  last = s; lastWall = now;
+  const [r,pi,ya] = euler(s.q);
+  $('t').textContent = s.t.toFixed(2)+' s';
+  $('rtf').textContent = rtf ? rtf.toFixed(1)+'×' : '–';
+  $('frames').textContent = s.frames.toLocaleString();
+  $('alt').textContent = (-s.pos[2]).toFixed(2);
+  $('rng').textContent = s.rng.toFixed(2);
+  $('ne').textContent = `${s.pos[0].toFixed(2)} / ${s.pos[1].toFixed(2)}`;
+  $('spd').textContent = Math.hypot(...s.vel).toFixed(2)+' m/s';
+  $('roll').textContent = deg(r); $('pitch').textContent = deg(pi); $('yaw').textContent = deg(ya);
+  $('bat').textContent = `${s.volt.toFixed(2)} V · ${s.amp.toFixed(1)} A`;
+
+  hist.push([s.t, -s.pos[2]]);
+  while (hist.length && hist[0][0] < s.t - 30) hist.shift();
+  drawPlot();
+}
+
+function drawPlot() {
+  const W = 290, H = 120; plot.clearRect(0,0,W,H);
+  if (hist.length < 2) return;
+  const t0 = hist[0][0], t1 = hist[hist.length-1][0];
+  const ymax = Math.max(1, ...hist.map(h => h[1])) * 1.15;
+  plot.strokeStyle = '#2a2f3a'; plot.lineWidth = 1;
+  for (let k=1;k<4;k++){ const y = H - k*H/4; plot.beginPath(); plot.moveTo(0,y); plot.lineTo(W,y); plot.stroke(); }
+  plot.strokeStyle = '#4fb3ff'; plot.lineWidth = 2; plot.beginPath();
+  hist.forEach(([t,a], i) => {
+    const x = (t-t0)/Math.max(1e-6,t1-t0)*W, y = H - a/ymax*H;
+    i ? plot.lineTo(x,y) : plot.moveTo(x,y);
+  });
+  plot.stroke();
+  plot.fillStyle = '#8b93a1'; plot.fillText(ymax.toFixed(1)+' m', 4, 12);
+}
+
+// ---------- camera: chase from behind-right, smoothed
+const camTarget = new THREE.Vector3();
+function animate() {
+  requestAnimationFrame(animate);
+  camTarget.lerp(quad.position, 0.1);
+  const desired = camTarget.clone().add(new THREE.Vector3(4, 2.5, 6));
+  camera.position.lerp(desired, 0.05);
+  camera.lookAt(camTarget);
+  renderer.render(scene, camera);
+}
+animate();
+
+// ---------- data
+const es = new EventSource('/events');
+es.onopen = () => { $('conn').textContent = 'live'; $('dot').classList.add('live'); };
+es.onerror = () => { $('conn').textContent = 'disconnected — retrying'; $('dot').classList.remove('live'); };
+es.onmessage = (e) => apply(JSON.parse(e.data));
+</script>
+</body>
+</html>

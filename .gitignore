@@ -1,0 +1,5 @@
+target/
+*.BIN
+eeprom.bin
+logs/
+terrain/
