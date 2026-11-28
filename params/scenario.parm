@@ -1,0 +1,8 @@
+# Params for scripted (RC-driven) scenarios. Load after copter.parm:
+#   --defaults copter.parm,params/scenario.parm
+FLTMODE_CH   5
+FLTMODE1     2     # ALT_HOLD   (pwm <= 1230)
+FLTMODE6     9     # LAND       (pwm >= 1750)
+RC7_OPTION   153   # arm/disarm switch
+LOG_DISARMED 1
+LOG_FILE_RATEMAX 0

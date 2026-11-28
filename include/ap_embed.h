@@ -28,10 +28,11 @@
 extern "C" {
 #endif
 
-#define AP_EMBED_ABI_VERSION 1u
+#define AP_EMBED_ABI_VERSION 2u  /* v2: RC input, height AGL */
 #define AP_EMBED_MAX_SERVOS 32
 #define AP_EMBED_MAX_RANGEFINDERS 6
 #define AP_EMBED_MAX_RPM 12
+#define AP_EMBED_MAX_RC 16
 
 /* Firmware -> physics, once per physics frame. */
 typedef struct {
@@ -49,6 +50,8 @@ typedef struct {
 #define AP_EMBED_HAS_RPM            (1u << 9)
 #define AP_EMBED_HAS_AIRSPEED       (1u << 10)
 #define AP_EMBED_HAS_WIND           (1u << 11)
+#define AP_EMBED_HAS_RC             (1u << 12)   /* v2: rc_pwm[] valid */
+#define AP_EMBED_HAS_HEIGHT_AGL     (1u << 13)   /* v2: height_agl_m valid */
 
 /* Physics -> firmware: ground-truth rigid-body state after the step.
  * ArduPilot's own sensor layer (SIM_IMU_*, SIM_GPS_*, SIM_BARO_* params)
@@ -68,6 +71,15 @@ typedef struct {
     float rpm[AP_EMBED_MAX_RPM];
     float airspeed_mps;
     float wind_ned_mps[3];
+
+    /* v2 — RC receiver input seen by the firmware (as if from a radio):
+     * PWM per channel, 0 = channel absent. Lets a host script whole
+     * flights at sim timestamps, so they are bit-for-bit reproducible. */
+    uint16_t rc_pwm[AP_EMBED_MAX_RC];
+    /* v2 — true height of the vehicle above the surface below it (e.g. a
+     * table under an indoor quad). Feeds SITL's optical-flow and
+     * rangefinder emulation instead of the flat-earth estimate. */
+    float height_agl_m;
 } ap_vehicle_state_t;
 
 typedef struct {

@@ -144,6 +144,19 @@ void Embed::copy_state(const ap_vehicle_state_t &s)
         battery_voltage = s.battery_voltage_v;
         battery_current = s.battery_current_a;
     }
+    if (s.valid_mask & AP_EMBED_HAS_RC) {
+        // same scaling as SIM_JSON / AP_RCProtocol_FDM: 0..1 for 1000..2000us
+        rcin_chan_count = 0;
+        for (uint8_t i = 0; i < AP_EMBED_MAX_RC && i < ARRAY_SIZE(rcin); i++) {
+            if (s.rc_pwm[i] == 0) {
+                break;
+            }
+            rcin[i] = (s.rc_pwm[i] - 1000.0f) * 0.001f;
+            rcin_chan_count = i + 1;
+        }
+    }
+    have_height_agl = (s.valid_mask & AP_EMBED_HAS_HEIGHT_AGL) != 0;
+    host_height_agl = s.height_agl_m;
     if (s.valid_mask & AP_EMBED_HAS_RPM) {
         motor_mask = 0;
         for (uint8_t i = 0; i < AP_EMBED_MAX_RPM; i++) {

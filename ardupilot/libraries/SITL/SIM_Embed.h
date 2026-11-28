@@ -25,6 +25,11 @@ public:
 
     void update(const struct sitl_input &input) override;
 
+    bool height_agl_override(float &height_m) const override {
+        height_m = host_height_agl;
+        return have_height_agl;
+    }
+
     static Aircraft *create(const char *frame_str) {
         return NEW_NOTHROW Embed(frame_str);
     }
@@ -37,6 +42,8 @@ private:
     uint64_t base_time_us;
     double last_timestamp_s = -1;
     double prev_timestamp_s = -1;
+    bool have_height_agl;
+    float host_height_agl;
 };
 
 }  // namespace SITL

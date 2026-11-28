@@ -16,6 +16,8 @@
 pub mod ffi;
 pub mod json_link;
 pub mod models;
+pub mod quad;
+pub mod scenario;
 pub mod web;
 
 use ffi::{ApEmbedVtable, ApServoFrame, ApVehicleState, AP_EMBED_ABI_VERSION};

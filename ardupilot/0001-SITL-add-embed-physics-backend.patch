@@ -40,6 +40,23 @@ index 42a23cb..5efe6c4 100644
  #if HAL_SITL_WASM_ENABLED
      // Emscripten cannot exec; terminate so the host can recreate the Worker.
      abort();
+diff --git a/libraries/AP_HAL_SITL/SITL_State.cpp b/libraries/AP_HAL_SITL/SITL_State.cpp
+index 1a388d1..b2d37c1 100644
+--- a/libraries/AP_HAL_SITL/SITL_State.cpp
++++ b/libraries/AP_HAL_SITL/SITL_State.cpp
+@@ -425,6 +425,12 @@ void SITL_State::set_height_agl(void)
+         return;
+     }
+ 
++    float override_height_m;
++    if (sitl_model != nullptr && sitl_model->height_agl_override(override_height_m)) {
++        _sitl->state.height_agl = override_height_m;
++        return;
++    }
++
+     if (is_equal(home_alt, -1.0f) && _sitl->state.altitude > 0) {
+         // remember home altitude as first non-zero altitude
+         home_alt = _sitl->state.altitude;
 diff --git a/libraries/AP_HAL_SITL/SITL_cmdline.cpp b/libraries/AP_HAL_SITL/SITL_cmdline.cpp
 index 0bd65a7..291f346 100644
 --- a/libraries/AP_HAL_SITL/SITL_cmdline.cpp
@@ -62,12 +79,28 @@ index 0bd65a7..291f346 100644
      { "blimp",              Blimp::create },
      { "novehicle",          NoVehicle::create },
  #if AP_SIM_STRATOBLIMP_ENABLED
+diff --git a/libraries/SITL/SIM_Aircraft.h b/libraries/SITL/SIM_Aircraft.h
+index a88b964..1b9eaf1 100644
+--- a/libraries/SITL/SIM_Aircraft.h
++++ b/libraries/SITL/SIM_Aircraft.h
+@@ -110,6 +110,11 @@ public:
+     /* fill a sitl_fdm structure from the simulator state */
+     void fill_fdm(struct sitl_fdm &fdm);
+ 
++    // a backend that knows the true height above the surface below the
++    // vehicle (e.g. an external world model) can override the flat-earth
++    // height used for optical flow / rangefinder emulation
++    virtual bool height_agl_override(float &height_m) const { return false; }
++
+     /* smooth sensors to provide kinematic consistancy */
+     void smooth_sensors(void);
+ 
 diff --git a/libraries/SITL/SIM_Embed.cpp b/libraries/SITL/SIM_Embed.cpp
 new file mode 100644
-index 0000000..cda045e
+index 0000000..cfca5b1
 --- /dev/null
 +++ b/libraries/SITL/SIM_Embed.cpp
-@@ -0,0 +1,159 @@
+@@ -0,0 +1,172 @@
 +/*
 +  SITL::Embed — in-process physics host for ArduPilot SITL.
 +
@@ -214,6 +247,19 @@ index 0000000..cda045e
 +        battery_voltage = s.battery_voltage_v;
 +        battery_current = s.battery_current_a;
 +    }
++    if (s.valid_mask & AP_EMBED_HAS_RC) {
++        // same scaling as SIM_JSON / AP_RCProtocol_FDM: 0..1 for 1000..2000us
++        rcin_chan_count = 0;
++        for (uint8_t i = 0; i < AP_EMBED_MAX_RC && i < ARRAY_SIZE(rcin); i++) {
++            if (s.rc_pwm[i] == 0) {
++                break;
++            }
++            rcin[i] = (s.rc_pwm[i] - 1000.0f) * 0.001f;
++            rcin_chan_count = i + 1;
++        }
++    }
++    have_height_agl = (s.valid_mask & AP_EMBED_HAS_HEIGHT_AGL) != 0;
++    host_height_agl = s.height_agl_m;
 +    if (s.valid_mask & AP_EMBED_HAS_RPM) {
 +        motor_mask = 0;
 +        for (uint8_t i = 0; i < AP_EMBED_MAX_RPM; i++) {
@@ -229,10 +275,10 @@ index 0000000..cda045e
 +#endif  // AP_SIM_EMBED_ENABLED
 diff --git a/libraries/SITL/SIM_Embed.h b/libraries/SITL/SIM_Embed.h
 new file mode 100644
-index 0000000..eb40186
+index 0000000..4a8ddd8
 --- /dev/null
 +++ b/libraries/SITL/SIM_Embed.h
-@@ -0,0 +1,44 @@
+@@ -0,0 +1,51 @@
 +/*
 +  SITL physics backend that delegates to an in-process host via the
 +  ap_embed C ABI (see ap_embed.h). Select with --model embed.
@@ -260,6 +306,11 @@ index 0000000..eb40186
 +
 +    void update(const struct sitl_input &input) override;
 +
++    bool height_agl_override(float &height_m) const override {
++        height_m = host_height_agl;
++        return have_height_agl;
++    }
++
 +    static Aircraft *create(const char *frame_str) {
 +        return NEW_NOTHROW Embed(frame_str);
 +    }
@@ -272,6 +323,8 @@ index 0000000..eb40186
 +    uint64_t base_time_us;
 +    double last_timestamp_s = -1;
 +    double prev_timestamp_s = -1;
++    bool have_height_agl;
++    float host_height_agl;
 +};
 +
 +}  // namespace SITL
@@ -294,10 +347,10 @@ index 45ef88c..e994566 100644
  #endif  // AP_SIM_JSON_ENABLED
 diff --git a/libraries/SITL/ap_embed.h b/libraries/SITL/ap_embed.h
 new file mode 100644
-index 0000000..c4eb9a4
+index 0000000..59058e5
 --- /dev/null
 +++ b/libraries/SITL/ap_embed.h
-@@ -0,0 +1,105 @@
+@@ -0,0 +1,117 @@
 +/*
 + * ap_embed.h — C ABI for running ArduPilot SITL firmware in-process,
 + * with vehicle physics supplied by a host program (e.g. a Rust simulator).
@@ -328,10 +381,11 @@ index 0000000..c4eb9a4
 +extern "C" {
 +#endif
 +
-+#define AP_EMBED_ABI_VERSION 1u
++#define AP_EMBED_ABI_VERSION 2u  /* v2: RC input, height AGL */
 +#define AP_EMBED_MAX_SERVOS 32
 +#define AP_EMBED_MAX_RANGEFINDERS 6
 +#define AP_EMBED_MAX_RPM 12
++#define AP_EMBED_MAX_RC 16
 +
 +/* Firmware -> physics, once per physics frame. */
 +typedef struct {
@@ -349,6 +403,8 @@ index 0000000..c4eb9a4
 +#define AP_EMBED_HAS_RPM            (1u << 9)
 +#define AP_EMBED_HAS_AIRSPEED       (1u << 10)
 +#define AP_EMBED_HAS_WIND           (1u << 11)
++#define AP_EMBED_HAS_RC             (1u << 12)   /* v2: rc_pwm[] valid */
++#define AP_EMBED_HAS_HEIGHT_AGL     (1u << 13)   /* v2: height_agl_m valid */
 +
 +/* Physics -> firmware: ground-truth rigid-body state after the step.
 + * ArduPilot's own sensor layer (SIM_IMU_*, SIM_GPS_*, SIM_BARO_* params)
@@ -368,6 +424,15 @@ index 0000000..c4eb9a4
 +    float rpm[AP_EMBED_MAX_RPM];
 +    float airspeed_mps;
 +    float wind_ned_mps[3];
++
++    /* v2 — RC receiver input seen by the firmware (as if from a radio):
++     * PWM per channel, 0 = channel absent. Lets a host script whole
++     * flights at sim timestamps, so they are bit-for-bit reproducible. */
++    uint16_t rc_pwm[AP_EMBED_MAX_RC];
++    /* v2 — true height of the vehicle above the surface below it (e.g. a
++     * table under an indoor quad). Feeds SITL's optical-flow and
++     * rangefinder emulation instead of the flat-earth estimate. */
++    float height_agl_m;
 +} ap_vehicle_state_t;
 +
 +typedef struct {
