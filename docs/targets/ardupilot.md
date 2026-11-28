@@ -23,12 +23,14 @@ run_firmware(Quad::sitl_default(), &["--defaults", "copter.parm,quad_x.parm", "-
 
 ## 2. Separate process over JSON/UDP: no patch needed
 
-Use this with any stock ArduPilot binary. It's also the licence-independent path.
+Use this with any stock ArduPilot binary, including the Windows one. It's also the licence-independent path.
 
 ```bash
-json_hover [0.0.0.0:9002] [127.0.0.1:8080]                     # physics + UI
+json_hover [--listen 0.0.0.0:9002] [--web 127.0.0.1:8080] [--model simple|sitl|indoor] [--timeline hop|sysid|flow|file]
 arducopter --model JSON --defaults $D,$P/quad_x.parm --serial0 udpclient:127.0.0.1:14550
 ```
+
+- RC input travels over JSON as well (up to 12 channels), so `--timeline` scripted flights and the Gymnasium environment (`gym_server --sitl <binary>`) work over this link. That's what the Windows package uses.
 
 `JsonLink` (`src/json_link.rs`) parses ArduPilot's binary servo packet (16 or 32 channels) and answers with the JSON state line. Duplicate frames are answered with the previous state.
 

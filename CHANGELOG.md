@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **Windows support without WSL:**
+  - a release zip with ArduCopter SITL built for Windows (Cygwin, with the patch series), the Rust tools as `.exe`s, the browser build, and one-click launchers;
+  - built and flight-tested on Windows by `.github/workflows/release.yml`.
+- **RC input over the JSON link** (12 channels): scripted flights and the Gymnasium environment work with a stock or Windows SITL binary.
+- `gym_server --sitl <binary>`: a JSON backend that works on any OS. The Python env picks it automatically on Windows.
+- `serial.rs`: COM ports on Windows (SetCommState) for `hitl_bridge --serial COM5`.
+- `serve_web`: dependency-free static server with COOP/COEP headers, for the browser build.
+- `json_hover --model/--timeline`; `scripts/check_flight_log.py`.
+- CI runs on Linux, Windows and macOS.
+
 ## 0.1.0 — 2026-11-28
 
 First version: the ArduPilot firmware in-process with Rust physics, and the same physics on five more targets.

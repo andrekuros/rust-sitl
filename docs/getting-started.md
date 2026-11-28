@@ -1,5 +1,7 @@
 # Getting started
 
+> **On Windows?** You don't need any of this: download `rust-sitl-windows-x64.zip` from the releases and see [Windows](windows.md). This guide builds everything from source on Linux or macOS.
+
 This guide takes you from a clean Linux machine to an automated takeoff, hover and landing. The firmware runs inside the Rust process.
 
 ## Prerequisites

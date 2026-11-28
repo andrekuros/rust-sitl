@@ -39,7 +39,7 @@ jobs:
           packages: cygwin64 gcc-g++=13.4.0-1 ccache python312 python312-pip git procps gettext
           add-to-path: false
       - name: Build ArduCopter
-        shell: C:\cygwin\bin\bash.exe -eo pipefail '{0}'
+        shell: C:\cygwin\bin\bash.exe --noprofile --norc -o igncr -eo pipefail '{0}'   # igncr: the runner writes CRLF scripts
         run: |
           export PATH=/usr/local/bin:/usr/bin:$(cygpath ${SYSTEMROOT})/system32
           cd "$(cygpath -u "$GITHUB_WORKSPACE")/ardupilot"

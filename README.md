@@ -11,6 +11,8 @@
 | Real flight controller (HITL) | `EmbedSerial` backend ↔ `hitl_bridge` on the PC | firmware builds; **not yet run on a board** |
 | Python / RL | host-driven stepping as a Gymnasium env | works; replay bit-identical |
 
+**Platforms:** Linux and macOS (everything); **Windows without WSL**, via a one-click release zip with ArduCopter built for Windows, the Rust tools, the browser build and launchers ([docs/windows.md](docs/windows.md)).
+
 ![Live UI during a hover](docs/images/ui-hover.png)
 
 ## Headline results
@@ -49,6 +51,7 @@ target/release/examples/hover \
 | Guide | What's in it |
 |---|---|
 | [Getting started](docs/getting-started.md) | prerequisites, builds, first flight, the web UI |
+| [Windows](docs/windows.md) | the Windows package, launchers, what differs from Linux |
 | [Architecture](docs/architecture.md) | how the firmware and physics share a process, driving modes, licensing |
 | [C ABI](docs/c-abi.md) | `ap_embed.h` structs, flags, conventions, versioning |
 | [Physics models](docs/physics-models.md) | `Quad` (18650 pack, ground effect, indoor world), `SimpleQuad`, parameter files |
@@ -72,6 +75,7 @@ web-wasm/                 the browser app
 python/                   Gymnasium environment + demo
 params/                   ArduPilot parameter files (X frame, scenarios, sysid, indoor quad, optical flow)
 scripts/                  build helpers, flight tests, benchmark, determinism, sysid, trace tools
+windows/                  Windows launchers (.bat) and README for the release zip
 docs/                     guides and images
 ```
 
