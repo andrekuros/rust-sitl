@@ -1,0 +1,16 @@
+[package]
+name = "ap-embed-wasm"
+version = "0.1.0"
+edition = "2021"
+description = "Rust physics linked into ArduPilot's wasm (Emscripten) build: firmware + physics in one browser tab"
+license = "GPL-3.0-or-later"
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+ap-embed = { path = "../ap-embed", features = ["link"] }
+
+[profile.release]
+opt-level = 3
+panic = "abort"

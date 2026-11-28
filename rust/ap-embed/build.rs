@@ -11,6 +11,11 @@ fn main() {
     if env::var_os("CARGO_FEATURE_LINK").is_none() {
         return;
     }
+    // In the browser build the firmware and this crate are linked by emcc
+    // into one module (see web-wasm/), not by cargo.
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("emscripten") {
+        return;
+    }
     let lib = env::var("AP_EMBED_LIB")
         .expect("set AP_EMBED_LIB to the path of libarducopter_embed.a (see scripts/make_embed_lib.sh)");
     println!("cargo:rerun-if-changed={lib}");

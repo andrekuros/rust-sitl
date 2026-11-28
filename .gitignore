@@ -3,3 +3,5 @@ target/
 eeprom.bin
 logs/
 terrain/
+rust/ap-embed-wasm/target/
+dist/

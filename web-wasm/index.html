@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ArduPilot + Rust physics — in your browser</title>
+<style>
+  :root { --bg:#0f1115; --panel:#171a21; --line:#2a2f3a; --fg:#e6e8eb; --dim:#8b93a1; --acc:#4fb3ff; --ok:#4cd07d; --warn:#ffb547; --bad:#ff6b5a; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:13px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; display:grid; grid-template-columns: 1fr 340px; grid-template-rows: 1fr 150px; height:100vh; }
+  #view { position:relative; grid-row:1; grid-column:1; }
+  #badge { position:absolute; top:10px; left:12px; color:var(--dim); }
+  #badge b { color:var(--fg); }
+  #modeTag { position:absolute; top:34px; left:12px; padding:2px 8px; border-radius:4px; background:#222833; }
+  #modeTag.armed { background:#3a1f22; color:#ffb3ab; }
+  aside { grid-row:1 / span 2; grid-column:2; background:var(--panel); border-left:1px solid var(--line); padding:14px; overflow:auto; }
+  #console { grid-row:2; grid-column:1; background:#0b0d11; border-top:1px solid var(--line); padding:8px 12px; overflow:auto; color:var(--dim); white-space:pre-wrap; font-size:12px; }
+  #console .fc { color:#ffd58a; }
+  h2 { font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:var(--dim); margin:16px 0 6px; }
+  h2:first-child { margin-top:0; }
+  .grid { display:grid; grid-template-columns:auto 1fr; gap:2px 12px; }
+  .grid span:nth-child(odd) { color:var(--dim); }
+  .grid span:nth-child(even) { text-align:right; font-variant-numeric:tabular-nums; }
+  .btns { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+  button { background:#222833; color:var(--fg); border:1px solid var(--line); border-radius:5px; padding:7px 8px; font:inherit; cursor:pointer; }
+  button:hover { border-color:var(--acc); }
+  button.primary { background:#173149; border-color:#2b5a85; }
+  button.danger { background:#3a1f22; border-color:#6b3138; }
+  button.on { border-color:var(--ok); color:var(--ok); }
+  .slider { display:grid; grid-template-columns:70px 1fr 46px; align-items:center; gap:8px; margin:4px 0; }
+  .slider label { color:var(--dim); }
+  input[type=range] { width:100%; accent-color:var(--acc); }
+  .bars { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; align-items:end; height:70px; }
+  .bar { background:var(--line); position:relative; height:100%; border-radius:3px; overflow:hidden; }
+  .bar i { position:absolute; bottom:0; left:0; right:0; background:var(--acc); }
+  .bar em { position:absolute; top:2px; width:100%; text-align:center; font-style:normal; font-size:10px; }
+  .hint { color:var(--dim); font-size:11px; margin-top:6px; }
+  #overlay { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; background:rgba(15,17,21,.92); z-index:5; text-align:center; padding:20px; }
+  #overlay div { max-width:560px; }
+  select { background:#222833; color:var(--fg); border:1px solid var(--line); border-radius:5px; padding:5px; font:inherit; width:100%; }
+</style>
+</head>
+<body>
+<div id="overlay"><div id="overlayText">Loading ArduCopter (WebAssembly)…</div></div>
+<div id="view">
+  <div id="badge"><b>ArduCopter</b> + Rust physics · one WebAssembly module · <span id="speed">–</span></div>
+  <div id="modeTag">–</div>
+</div>
+<div id="console"></div>
+<aside>
+  <h2>Vehicle</h2>
+  <select id="model">
+    <option value="0">ArduPilot default quad (3 kg, 4S4P 18650)</option>
+    <option value="1">Indoor quad (600 g, 2S1P 18650)</option>
+  </select>
+  <div class="hint">Changing the vehicle reloads the page (the firmware can't re-initialise in place).</div>
+
+  <h2>Fly</h2>
+  <div class="btns">
+    <button id="takeoff" class="primary">Take off (2 m)</button>
+    <button id="land" class="danger">Land</button>
+    <button id="arm">Arm switch</button>
+    <button id="center">Center sticks</button>
+    <button data-mode="1000">ALT_HOLD</button>
+    <button data-mode="1300">LOITER</button>
+  </div>
+  <div class="slider"><label>throttle</label><input id="thr" type="range" min="1000" max="2000" value="1000"><span id="thrV">1000</span></div>
+  <div class="slider"><label>roll</label><input id="roll" type="range" min="1000" max="2000" value="1500"><span id="rollV">1500</span></div>
+  <div class="slider"><label>pitch</label><input id="pitch" type="range" min="1000" max="2000" value="1500"><span id="pitchV">1500</span></div>
+  <div class="slider"><label>yaw</label><input id="yaw" type="range" min="1000" max="2000" value="1500"><span id="yawV">1500</span></div>
+  <div class="hint">Keys: W/S throttle · A/D yaw · arrows pitch/roll (released sticks re-center). In ALT_HOLD/LOITER, mid-throttle holds altitude.</div>
+
+  <h2>State</h2>
+  <div class="grid">
+    <span>sim time</span><span id="t">–</span>
+    <span>altitude</span><span id="alt">–</span>
+    <span>north / east</span><span id="ne">–</span>
+    <span>speed</span><span id="spd">–</span>
+    <span>roll / pitch / yaw</span><span id="att">–</span>
+    <span>battery</span><span id="bat">–</span>
+  </div>
+  <h2>Motors</h2>
+  <div class="bars" id="bars"></div>
+</aside>
+
+<script type="importmap">{ "imports": { "three": "./three.module.min.js" } }</script>
+<script type="module">
+import * as THREE from 'three';
+
+const $ = (id) => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+const MODEL = Number(params.get('model') || 0);
+const SPEED = Number(params.get('speed') || 1);
+$('model').value = String(MODEL);
+$('model').onchange = () => { params.set('model', $('model').value); location.search = params.toString(); };
+$('speed').textContent = `${SPEED}× real time`;
+
+const con = $('console');
+function log(text, cls) {
+  const d = document.createElement('div'); if (cls) d.className = cls; d.textContent = text;
+  con.appendChild(d); while (con.childNodes.length > 300) con.removeChild(con.firstChild);
+  con.scrollTop = con.scrollHeight;
+}
+
+if (!crossOriginIsolated) {
+  $('overlayText').innerHTML = 'This page needs <b>cross-origin isolation</b> (WebAssembly threads).<br>Serve it with <code>python3 scripts/serve_wasm.py &lt;dir&gt;</code> (sets COOP/COEP headers).';
+  throw new Error('not cross-origin isolated');
+}
+
+// ---------- start the firmware
+const fetchText = async (p) => (await fetch(p)).text();
+const parms = { 'copter.parm': await fetchText('./copter.parm'), 'scenario.parm': await fetchText('./scenario.parm') };
+const defaults = ['/p/copter.parm', '/p/scenario.parm'];
+if (MODEL === 1) { parms['indoor_18650.parm'] = await fetchText('./indoor_18650.parm'); defaults.push('/p/indoor_18650.parm'); }
+parms['web.parm'] = 'LOG_BACKEND_TYPE 0\nFLTMODE2 5\n';  // no SD-card logging in the browser; LOITER on slot 2
+defaults.push('/p/web.parm');
+
+const { default: createModule } = await import('./arducopter.js');
+const M = await createModule({
+  // SERIAL0 is an in-memory port read/written from JS (MAVLink); the others
+  // would default to TCP sockets, which don't exist in a browser
+  arguments: ['--model', 'embed', '-w', '--speedup', String(SPEED), '--home', '-23.2096,-45.8758,600,0',
+              '--defaults', defaults.join(','), '--serial0', 'wasm:', '--serial1', 'none:', '--serial2', 'none:'],
+  locateFile: (p) => './' + p,
+  print: (t) => log(t),
+  printErr: (t) => log(t),
+  preRun: [(mod) => {
+    mod.FS.mkdir('/p');
+    for (const [k, v] of Object.entries(parms)) mod.FS.writeFile('/p/' + k, v);
+    const rc = mod._ap_embed_wasm_register(MODEL);
+    log(`[web] Rust physics registered (model ${MODEL}): ${rc === 0 ? 'ok' : 'FAILED'}`);
+  }],
+});
+$('overlay').style.display = 'none';
+
+// ---------- RC input (to the firmware's receiver via the physics)
+const rc = { 1: 1500, 2: 1500, 3: 1000, 4: 1500, 5: 1000, 7: 1000 };
+const setRC = (ch, v) => { rc[ch] = v; M._ap_embed_set_rc(ch, v); };
+const sliders = { thr: 3, roll: 1, pitch: 2, yaw: 4 };
+for (const [id, ch] of Object.entries(sliders)) {
+  const el = $(id);
+  el.oninput = () => { setRC(ch, Number(el.value)); $(id + 'V').textContent = el.value; };
+  if (id !== 'thr') el.onchange = () => { el.value = 1500; el.oninput(); };   // spring back
+}
+const setSlider = (id, v) => { $(id).value = v; $(id).oninput(); };
+const setMode = (pwm) => { setRC(5, pwm); document.querySelectorAll('[data-mode]').forEach(b => b.classList.toggle('on', Number(b.dataset.mode) === pwm)); };
+document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => setMode(Number(b.dataset.mode)));
+$('arm').onclick = () => { setRC(7, rc[7] > 1500 ? 1000 : 1900); $('arm').classList.toggle('on', rc[7] > 1500); };
+$('center').onclick = () => { ['roll', 'pitch', 'yaw'].forEach(i => setSlider(i, 1500)); setSlider('thr', 1500); };
+$('takeoff').onclick = async () => {
+  setMode(1000); setSlider('thr', 1000);
+  setRC(7, 1900); $('arm').classList.add('on');
+  await new Promise(r => setTimeout(r, 1500 / SPEED));
+  setSlider('thr', 1850);
+  await new Promise(r => setTimeout(r, 3500 / SPEED));
+  setSlider('thr', 1500);
+};
+$('land').onclick = () => setMode(1900);
+setMode(1000);
+
+const keys = {};
+addEventListener('keydown', (e) => { keys[e.key.toLowerCase()] = true; });
+addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; });
+function keyboard() {
+  const axis = (pos, neg, id) => {
+    if (keys[pos]) setSlider(id, 1750); else if (keys[neg]) setSlider(id, 1250);
+    else if (Number($(id).value) !== 1500 && (keys._was?.[id])) setSlider(id, 1500);
+    keys._was = keys._was || {}; keys._was[id] = keys[pos] || keys[neg];
+  };
+  axis('arrowright', 'arrowleft', 'roll'); axis('arrowdown', 'arrowup', 'pitch'); axis('d', 'a', 'yaw');
+  if (keys['w']) setSlider('thr', Math.min(2000, Number($('thr').value) + 10));
+  if (keys['s']) setSlider('thr', Math.max(1000, Number($('thr').value) - 10));
+}
+
+// ---------- MAVLink from the firmware's SERIAL0 (heartbeat + status text)
+const SER = 0, BUFN = 4096;
+const sbuf = M._ardupilot_malloc(BUFN);
+let mav = new Uint8Array(0);
+// Announce ourselves as a GCS (HEARTBEAT, MAVLink v2): ArduPilot only sends
+// status text and data streams to a port once it has heard from a GCS.
+function x25(bytes, extra) {
+  let crc = 0xFFFF;
+  const acc = (b) => { let t = (b ^ (crc & 0xFF)) & 0xFF; t = (t ^ (t << 4)) & 0xFF; crc = ((crc >> 8) ^ (t << 8) ^ (t << 3) ^ (t >> 4)) & 0xFFFF; };
+  bytes.forEach(acc); acc(extra); return crc;
+}
+let gcsSeq = 0;
+const wbuf = M._ardupilot_malloc(64);
+function sendGcsHeartbeat() {
+  // payload: custom_mode u32, type=6 (GCS), autopilot=8 (invalid), base_mode, system_status, mavlink_version=3
+  const payload = [0, 0, 0, 0, 6, 8, 0, 0, 3];
+  const hdr = [payload.length, 0, 0, gcsSeq++ & 255, 255, 190, 0, 0, 0];
+  const crc = x25([...hdr, ...payload], 50);
+  const frame = [0xFD, ...hdr, ...payload, crc & 255, crc >> 8];
+  M.HEAPU8.set(frame, wbuf);
+  M._ardupilot_serial_write(SER, wbuf, frame.length);
+}
+setInterval(sendGcsHeartbeat, 1000);
+const MODES = { 0: 'STABILIZE', 2: 'ALT_HOLD', 3: 'AUTO', 4: 'GUIDED', 5: 'LOITER', 6: 'RTL', 9: 'LAND', 16: 'POSHOLD' };
+function pollMavlink() {
+  for (;;) {
+    const n = M._ardupilot_serial_read(SER, sbuf, BUFN);
+    if (!n) break;
+    const chunk = M.HEAPU8.slice(sbuf, sbuf + n);
+    const merged = new Uint8Array(mav.length + n); merged.set(mav); merged.set(chunk, mav.length); mav = merged;
+  }
+  let i = 0;
+  while (i < mav.length) {
+    const stx = mav[i];
+    if (stx !== 0xFD && stx !== 0xFE) { i++; continue; }
+    const v2 = stx === 0xFD, hdr = v2 ? 10 : 6;
+    if (mav.length - i < hdr) break;
+    const len = mav[i + 1], signed = v2 && (mav[i + 2] & 1);
+    const total = hdr + len + 2 + (signed ? 13 : 0);
+    if (mav.length - i < total) break;
+    const id = v2 ? (mav[i + 7] | (mav[i + 8] << 8) | (mav[i + 9] << 16)) : mav[i + 5];
+    const p = new Uint8Array(64); p.set(mav.subarray(i + hdr, i + hdr + Math.min(len, 64)));
+    (window.__mavids ||= {})[id] = (window.__mavids[id] || 0) + 1;
+    if (id === 0) {           // HEARTBEAT: custom_mode u32, type, autopilot, base_mode
+      const mode = p[0] | (p[1] << 8), armed = (p[6] & 128) !== 0;
+      $('modeTag').textContent = `${MODES[mode] ?? 'mode ' + mode} · ${armed ? 'ARMED' : 'disarmed'}`;
+      $('modeTag').classList.toggle('armed', armed);
+    } else if (id === 253) {  // STATUSTEXT: severity, text[50]
+      let s = ''; for (let k = 1; k < 51 && p[k]; k++) s += String.fromCharCode(p[k]);
+      log('FC: ' + s, 'fc');
+    }
+    i += total;
+  }
+  mav = mav.slice(i);
+}
+
+// ---------- 3D scene (NED -> three: x=E, y=Up, z=S)
+const view = $('view');
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(devicePixelRatio); view.appendChild(renderer.domElement);
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x0f1115);
+const camera = new THREE.PerspectiveCamera(55, 1, 0.05, 500);
+scene.add(new THREE.HemisphereLight(0xdde6ff, 0x1a1d24, 1.2));
+const sun = new THREE.DirectionalLight(0xffffff, 1.4); sun.position.set(5, 10, 4); scene.add(sun);
+scene.add(new THREE.GridHelper(100, 100, 0x3a4150, 0x22262f));
+const quad = new THREE.Group();
+quad.add(new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.05, 0.16), new THREE.MeshStandardMaterial({ color: 0x2b3242 })));
+const nose = new THREE.Mesh(new THREE.ConeGeometry(0.03, 0.08, 12), new THREE.MeshStandardMaterial({ color: 0xff6b4a }));
+nose.rotation.x = -Math.PI / 2; nose.position.set(0, 0, -0.12); quad.add(nose);
+const arm = 0.175 / Math.SQRT2, rotors = [];
+[[1, 1], [-1, -1], [1, -1], [-1, 1]].forEach(([f, r], i) => {
+  const x = r * arm, z = -f * arm;
+  const a = new THREE.Mesh(new THREE.BoxGeometry(0.015, 0.015, Math.hypot(x, z)), new THREE.MeshStandardMaterial({ color: 0x9aa3b2 }));
+  a.position.set(x / 2, 0, z / 2); a.lookAt(new THREE.Vector3(x, 0, z)); quad.add(a);
+  const d = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.004, 28), new THREE.MeshStandardMaterial({ color: i < 2 ? 0x4fb3ff : 0x4cd07d, transparent: true, opacity: .55 }));
+  d.position.set(x, 0.03, z); quad.add(d); rotors.push(d);
+});
+quad.scale.setScalar(MODEL === 1 ? 1.6 : 3); scene.add(quad);
+const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.35, 32), new THREE.MeshBasicMaterial({ color: 0, transparent: true, opacity: .35 }));
+shadow.rotation.x = -Math.PI / 2; shadow.position.y = 0.002; scene.add(shadow);
+const trailPts = [], trailGeo = new THREE.BufferGeometry();
+scene.add(new THREE.Line(trailGeo, new THREE.LineBasicMaterial({ color: 0x4fb3ff })));
+function resize() { const w = view.clientWidth, h = view.clientHeight; renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); }
+addEventListener('resize', resize); resize();
+const barEls = [1, 2, 3, 4].map(n => { const d = document.createElement('div'); d.className = 'bar'; d.innerHTML = `<i></i><em>M${n}</em>`; $('bars').appendChild(d); return d; });
+
+const sptr = M._ardupilot_malloc(26 * 8);
+const camT = new THREE.Vector3();
+let lastTrail = 0;
+function frame() {
+  requestAnimationFrame(frame);
+  keyboard();
+  pollMavlink();
+  M._ap_embed_get_state(sptr, 26);
+  const s = new Float64Array(M.HEAPU8.buffer, sptr, 26);
+  if (s[25] === 1) {
+    const [t, n, e, d, vn, ve, vd, qw, qx, qy, qz] = s;
+    quad.position.set(e, -d, -n);
+    quad.quaternion.set(qy, -qz, -qx, qw);
+    shadow.position.x = e; shadow.position.z = -n;
+    if (t - lastTrail > 0.1) { lastTrail = t; trailPts.push(quad.position.clone()); if (trailPts.length > 600) trailPts.shift(); trailGeo.setFromPoints(trailPts); }
+    for (let k = 0; k < 4; k++) {
+      const f = Math.max(0, Math.min(1, (s[18 + k] - 1000) / 1000));
+      barEls[k].firstChild.style.height = (f * 100).toFixed(0) + '%';
+      barEls[k].lastChild.textContent = s[18 + k] || '–';
+      rotors[k].rotation.y += f * 1.2;
+    }
+    const roll = Math.atan2(2 * (qw * qx + qy * qz), 1 - 2 * (qx * qx + qy * qy));
+    const pitch = Math.asin(Math.max(-1, Math.min(1, 2 * (qw * qy - qz * qx))));
+    const yaw = Math.atan2(2 * (qw * qz + qx * qy), 1 - 2 * (qy * qy + qz * qz));
+    const deg = (r) => (r * 180 / Math.PI).toFixed(1);
+    $('t').textContent = t.toFixed(1) + ' s';
+    $('alt').textContent = (-d).toFixed(2) + ' m';
+    $('ne').textContent = `${n.toFixed(2)} / ${e.toFixed(2)}`;
+    $('spd').textContent = Math.hypot(vn, ve, vd).toFixed(2) + ' m/s';
+    $('att').textContent = `${deg(roll)} / ${deg(pitch)} / ${deg(yaw)}`;
+    $('bat').textContent = `${s[14].toFixed(2)} V · ${s[15].toFixed(1)} A · ${(s[16] * 100).toFixed(1)}%`;
+  }
+  camT.lerp(quad.position, 0.1);
+  camera.position.lerp(camT.clone().add(new THREE.Vector3(4, 2.5, 6)), 0.05);
+  camera.lookAt(camT);
+  renderer.render(scene, camera);
+}
+frame();
+</script>
+</body>
+</html>

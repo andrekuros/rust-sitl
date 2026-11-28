@@ -111,14 +111,25 @@ fn make_vtable(physics: Box<dyn Physics>) -> &'static ApEmbedVtable {
     }))
 }
 
+/// Register `physics` as the firmware's vehicle model without starting the
+/// firmware (for hosts that start it themselves, e.g. the browser build,
+/// where Emscripten calls `main`).
+#[cfg(feature = "link")]
+pub fn register_physics(physics: Box<dyn Physics>) -> Result<(), String> {
+    let vt = make_vtable(physics);
+    match unsafe { ffi::ap_embed_register(vt) } {
+        0 => Ok(()),
+        _ => Err("ap_embed ABI mismatch".into()),
+    }
+}
+
 /// Callback mode: register `physics` and run the firmware on this thread.
 /// `args` are SITL command-line options; `--model embed` is added for you.
 /// Does not return while the vehicle runs.
 #[cfg(feature = "link")]
 pub fn run_firmware(physics: impl Physics + 'static, args: &[&str]) -> i32 {
     use std::ffi::CString;
-    let vt = make_vtable(Box::new(physics));
-    assert_eq!(unsafe { ffi::ap_embed_register(vt) }, 0, "ap_embed ABI mismatch");
+    register_physics(Box::new(physics)).expect("register physics");
 
     let mut argv_s: Vec<CString> = vec![CString::new("ap-embed").unwrap()];
     argv_s.extend(["--model", "embed"].iter().map(|s| CString::new(*s).unwrap()));
