@@ -236,6 +236,36 @@ impl Quad {
     pub fn indoor_18650() -> Self {
         Self::new(QuadParams::indoor_18650(), Battery::li_ion_18650(2, 1))
     }
+    /// Apply a fitted-parameter file (`key = value`, as written by
+    /// scripts/sysid.py). Unknown keys are an error, so typos don't pass.
+    pub fn apply_params(&mut self, text: &str) -> Result<(), String> {
+        let m = self.p.mass_kg;
+        let vref = self.p.ref_voltage;
+        for (ln, raw) in text.lines().enumerate() {
+            let line = raw.split('#').next().unwrap_or("").trim();
+            if line.is_empty() {
+                continue;
+            }
+            let (k, v) = line.split_once('=').ok_or(format!("line {}: expected key = value", ln + 1))?;
+            let v: f64 = v.trim().parse().map_err(|_| format!("line {}: bad number", ln + 1))?;
+            match k.trim() {
+                "pack_resistance_ohm" => {
+                    self.battery.cell_resistance_ohm = v * self.battery.parallel as f64 / self.battery.series as f64
+                }
+                "thrust_expo" => self.p.thrust_expo = v,
+                // K = 4 Tmax / (m Vref^2)
+                "k_thrust" => self.p.max_thrust_n = v * m * vref * vref / 4.0,
+                "drag_lin_z_per_kg" => self.p.drag_lin[2] = v * m,
+                "drag_quad_z_per_kg" => self.p.drag_quad[2] = v * m,
+                "mass_kg" => self.p.mass_kg = v,
+                "motor_tau_s" => self.p.motor_tau_s = v,
+                "prop_radius_m" => self.p.prop_radius_m = v,
+                other => return Err(format!("line {}: unknown parameter `{other}`", ln + 1)),
+            }
+        }
+        Ok(())
+    }
+
     pub fn with_world(mut self, w: World) -> Self {
         self.world = w;
         self
@@ -410,6 +440,17 @@ mod tests {
         let mut f = ServoFrame::default();
         f.servos_pwm[..4].fill(v);
         f
+    }
+
+    #[test]
+    fn apply_params_round_trip() {
+        let mut q = Quad::sitl_default();
+        let k_true = 4.0 * q.p.max_thrust_n / (q.p.mass_kg * q.p.ref_voltage.powi(2));
+        q.apply_params(&format!("k_thrust = {k_true}\npack_resistance_ohm = 0.05 # x\nthrust_expo=0.5")).unwrap();
+        assert!((q.p.max_thrust_n - QuadParams::sitl_default().max_thrust_n).abs() < 1e-9);
+        assert!((q.battery.resistance() - 0.05).abs() < 1e-12);
+        assert_eq!(q.p.thrust_expo, 0.5);
+        assert!(q.apply_params("thrust_exp = 1").is_err());
     }
 
     #[test]

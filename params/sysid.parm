@@ -1,0 +1,4 @@
+# Faster vertical manoeuvres for system identification (load after scenario.parm)
+PILOT_SPEED_UP   500
+PILOT_SPEED_DN   400
+PILOT_ACCEL_Z    500

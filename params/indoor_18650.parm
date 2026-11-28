@@ -1,0 +1,15 @@
+# Indoor 18650 quad (Quad::indoor_18650): ~600 g, 3" props, 2S1P Li-ion.
+# Load after copter.parm (and scenario.parm for scripted runs).
+FRAME_CLASS      1
+FRAME_TYPE       1      # X
+MOT_THST_HOVER   0.45
+MOT_THST_EXPO    0.6
+MOT_SPIN_MIN     0.12
+MOT_BAT_VOLT_MAX 8.4    # 2S, compensates thrust for sag
+MOT_BAT_VOLT_MIN 6.0
+BATT_CAPACITY    3000
+BATT_LOW_VOLT    6.6    # 3.3 V/cell
+BATT_CRT_VOLT    6.2    # 3.1 V/cell
+BATT_ARM_VOLT    7.0
+BATT_FS_LOW_ACT  2      # RTL -> becomes LAND without GPS
+BATT_FS_CRT_ACT  1      # LAND

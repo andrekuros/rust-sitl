@@ -129,6 +129,49 @@ pub const HOP_TIMELINE: &str = "\
 98.0   mode      1900    # LAND
 ";
 
+/// System-identification manoeuvre: fast climbs and descents (needs
+/// params/sysid.parm for 5 m/s climb rate) so vertical drag becomes
+/// observable, plus throttle steps across the whole range for the thrust
+/// curve and battery sag.
+pub const SYSID_TIMELINE: &str = "\
+60.0   arm       1900
+62.0   throttle  2000    # climb at PILOT_SPEED_UP (5 m/s)
+67.0   throttle  1500
+70.0   throttle  1000    # descend at PILOT_SPEED_DN (4 m/s)
+74.0   throttle  1500
+77.0   throttle  2000
+81.0   throttle  1500
+84.0   throttle  1000
+88.0   throttle  1500
+90.0   throttle  1800    # medium steps
+92.0   throttle  1200
+94.0   throttle  1750
+96.0   throttle  1250
+98.0   throttle  1500
+100.0  roll      1750    # attitude doublets (for later inertia/rate fits)
+100.5  roll      1250
+101.0  roll      1500
+103.0  pitch     1250
+103.5  pitch     1750
+104.0  pitch     1500
+108.0  mode      1900    # LAND
+";
+
+/// GPS-denied indoor test (params/indoor_flow.parm): take off in ALT_HOLD,
+/// switch to LOITER on optical flow, nudge right and forward, then let go —
+/// with working flow the vehicle stops and holds position.
+pub const FLOW_LOITER_TIMELINE: &str = "\
+60.0   arm       1900
+62.0   throttle  1850    # climb to ~2 m (below 1 m ArduCopter de-weights baro
+65.0   throttle  1500    #  for ground effect, so don't loiter that low)
+67.0   mode      1300    # LOITER (slot 2)
+70.0   roll      1700    # move right
+72.0   roll      1500    # release: should brake and hold
+78.0   pitch     1300    # move forward
+80.0   pitch     1500    # release
+92.0   mode      1900    # LAND
+";
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -143,6 +186,8 @@ mod tests {
         assert!(parse_timeline("1 nope 1500").is_err());
         assert!(parse_timeline("1 roll 3000").is_err());
         assert!(parse_timeline(HOP_TIMELINE).unwrap().len() > 10);
+        assert!(parse_timeline(SYSID_TIMELINE).unwrap().len() > 15);
+        assert_eq!(parse_timeline(FLOW_LOITER_TIMELINE).unwrap()[3].pwm, 1300);
     }
 
     #[test]

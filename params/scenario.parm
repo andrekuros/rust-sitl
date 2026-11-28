@@ -1,5 +1,6 @@
 # Params for scripted (RC-driven) scenarios. Load after copter.parm:
 #   --defaults copter.parm,params/scenario.parm
+FRAME_TYPE   1     # X — the Rust models are X-frame quads (copter.parm defaults to PLUS)
 FLTMODE_CH   5
 FLTMODE1     2     # ALT_HOLD   (pwm <= 1230)
 FLTMODE6     9     # LAND       (pwm >= 1750)

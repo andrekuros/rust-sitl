@@ -1,0 +1,16 @@
+# GPS-denied indoor flight: optical flow + downward rangefinder, both emulated
+# by SITL from the Rust physics (height above the surface below the vehicle,
+# ABI v2 HAS_HEIGHT_AGL, so tables/boxes in the Rust world are seen).
+GPS1_TYPE        0      # no GPS
+SIM_FLOW_ENABLE  1
+FLOW_TYPE        10     # SITL flow sensor
+RNGFND1_TYPE     100    # SITL rangefinder
+RNGFND1_ORIENT   25     # down
+RNGFND1_MIN      0.05
+RNGFND1_MAX      8.0
+EK3_SRC1_POSXY   0      # none: relative position from flow
+EK3_SRC1_VELXY   5      # optical flow
+EK3_SRC1_POSZ    1      # baro
+EK3_SRC1_VELZ    0
+EK3_SRC1_YAW     1      # compass
+FLTMODE2         5      # LOITER on mode slot 2 (PWM 1231-1360)

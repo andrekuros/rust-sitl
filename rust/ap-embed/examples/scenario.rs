@@ -7,9 +7,9 @@
 //! With SITL logging on (params/scenario.parm) the DataFlash log in ./logs
 //! is reproducible bit-for-bit between runs (see scripts/det_compare.py).
 use ap_embed::{
-    quad::Quad,
+    quad::{Box3, Quad, World},
     run_firmware,
-    scenario::{parse_timeline, Scenario, HOP_TIMELINE},
+    scenario::{parse_timeline, Scenario, FLOW_LOITER_TIMELINE, HOP_TIMELINE, SYSID_TIMELINE},
     web, Home, Physics, ServoFrame, VehicleState,
 };
 use std::fs::File;
@@ -72,17 +72,37 @@ fn main() {
     let end_s: f64 = take("--end").map(|s| s.parse().expect("--end")).unwrap_or(120.0);
     let trace = take("--trace");
     let ui = take("--web").unwrap_or_else(|| "off".into());
+    let params = take("--params");
+    // --box n0,e0,d0,n1,e1,d1 (NED metres from home; repeatable), e.g. a
+    // 0.75 m table: --box 1,-0.5,-0.75,2,0.5,0
+    let mut boxes = Vec::new();
+    while let Some(b) = take("--box") {
+        let v: Vec<f64> = b.split(',').map(|x| x.trim().parse().expect("--box numbers")).collect();
+        assert_eq!(v.len(), 6, "--box needs n0,e0,d0,n1,e1,d1");
+        boxes.push(Box3 { min: [v[0], v[1], v[2]], max: [v[3], v[4], v[5]] });
+    }
     args.retain(|a| a != "--");
 
     let text = match &timeline {
+        Some(p) if p == "hop" => HOP_TIMELINE.to_string(),
+        Some(p) if p == "sysid" => SYSID_TIMELINE.to_string(),
+        Some(p) if p == "flow" => FLOW_LOITER_TIMELINE.to_string(),
         Some(p) => std::fs::read_to_string(p).expect("read timeline"),
         None => HOP_TIMELINE.to_string(),
     };
     let events = parse_timeline(&text).expect("timeline");
-    let quad = match model.as_str() {
+    let mut quad = match model.as_str() {
         "indoor" => Quad::indoor_18650(),
         _ => Quad::sitl_default(),
     };
+    if !boxes.is_empty() {
+        eprintln!("[scenario] world: {} box(es)", boxes.len());
+        quad = quad.with_world(World { boxes });
+    }
+    if let Some(p) = &params {
+        quad.apply_params(&std::fs::read_to_string(p).expect("read --params")).expect("--params");
+        eprintln!("[scenario] applied fitted params from {p}");
+    }
     let shared = web::Shared::default();
     if ui != "off" {
         web::serve(&ui, shared.clone()).expect("web UI");
