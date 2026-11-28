@@ -1,0 +1,14 @@
+# Simulation-on-Hardware with EXTERNAL physics (hardware-in-the-loop):
+# the CubeOrange runs the real flight code with simulated sensors, and the
+# vehicle physics runs on a PC (ap-embed hitl_bridge) over SERIAL1 (TELEM1).
+# On the PC:  hitl_bridge --serial /dev/ttyUSB0   (USB-serial adapter on TELEM1)
+
+include ../CubeOrange-SimOnHardWare/hwdef.dat
+
+undef HAL_SHORT_BOARD_NAME
+define HAL_SHORT_BOARD_NAME "CubeOrangeSimHITL"
+
+define AP_SIM_EMBED_ENABLED 1
+define AP_SIM_EMBED_SERIAL_ENABLED 1
+define AP_SIM_FRAME_CLASS EmbedSerial
+define AP_SIM_FRAME_STRING "embed-serial:1"

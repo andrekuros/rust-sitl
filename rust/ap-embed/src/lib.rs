@@ -14,6 +14,7 @@
 //! timestamp, so identical inputs give identical flights.
 
 pub mod ffi;
+pub mod hitl_link;
 pub mod json_link;
 pub mod mavlink_min;
 pub mod px4_link;
