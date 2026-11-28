@@ -22,8 +22,21 @@ fn byte_identical_to_pymavlink() {
     };
     ours.extend(encode(1, 1, 1, MSG_HIL_SENSOR, &s.payload()));
     let g = HilGps {
-        time_usec: 1234567, lat: 473977420, lon: 85455940, alt_mm: 488000, eph: 30, epv: 30, vel: 12,
-        vn: 10, ve: -5, vd: 1, cog: 9000, fix_type: 3, satellites_visible: 10, id: 0, yaw: 0,
+        time_usec: 1234567,
+        lat: 473977420,
+        lon: 85455940,
+        alt_mm: 488000,
+        eph: 30,
+        epv: 30,
+        vel: 12,
+        vn: 10,
+        ve: -5,
+        vd: 1,
+        cog: 9000,
+        fix_type: 3,
+        satellites_visible: 10,
+        id: 0,
+        yaw: 0,
     };
     ours.extend(encode(2, 1, 1, MSG_HIL_GPS, &g.payload()));
     assert_eq!(ours.len(), reference.len(), "length");

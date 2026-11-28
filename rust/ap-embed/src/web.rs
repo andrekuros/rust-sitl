@@ -79,7 +79,10 @@ fn handle(mut conn: TcpStream, shared: Shared) -> std::io::Result<()> {
     if first.starts_with("GET /events") {
         conn.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nAccess-Control-Allow-Origin: *\r\n\r\n")?;
         loop {
-            let snap = *shared.0.lock().map_err(|_| std::io::Error::other("poisoned"))?;
+            let snap = *shared
+                .0
+                .lock()
+                .map_err(|_| std::io::Error::other("poisoned"))?;
             conn.write_all(format!("data: {}\n\n", snapshot_json(&snap)).as_bytes())?;
             std::thread::sleep(Duration::from_millis(33)); // ~30 Hz to the browser
         }
@@ -105,14 +108,16 @@ fn respond(conn: &mut TcpStream, ctype: &str, body: &[u8]) -> std::io::Result<()
 pub fn serve(addr: &str, shared: Shared) -> std::io::Result<()> {
     let listener = TcpListener::bind(addr)?;
     eprintln!("[web] UI on http://{addr}/");
-    std::thread::Builder::new().name("web".into()).spawn(move || {
-        for conn in listener.incoming().flatten() {
-            let sh = shared.clone();
-            std::thread::spawn(move || {
-                let _ = handle(conn, sh);
-            });
-        }
-    })?;
+    std::thread::Builder::new()
+        .name("web".into())
+        .spawn(move || {
+            for conn in listener.incoming().flatten() {
+                let sh = shared.clone();
+                std::thread::spawn(move || {
+                    let _ = handle(conn, sh);
+                });
+            }
+        })?;
     Ok(())
 }
 
@@ -127,7 +132,11 @@ mod tests {
         let mut tap = WebTap::new(crate::models::SimpleQuad::default(), shared.clone());
         tap.step(&ServoFrame::default()).unwrap();
         // pick a free port
-        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let port = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
         let addr = format!("127.0.0.1:{port}");
         serve(&addr, shared).unwrap();
 

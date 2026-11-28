@@ -23,7 +23,9 @@ const RHO: f64 = 1.225; // air density, kg/m³
 
 /// Typical 18650 (e.g. 30Q / VTC6 class) open-circuit voltage vs state of
 /// charge, 0..=100 % in 10 % steps.
-pub const OCV_18650: [f64; 11] = [3.00, 3.45, 3.55, 3.62, 3.68, 3.73, 3.80, 3.88, 3.97, 4.07, 4.20];
+pub const OCV_18650: [f64; 11] = [
+    3.00, 3.45, 3.55, 3.62, 3.68, 3.73, 3.80, 3.88, 3.97, 4.07, 4.20,
+];
 
 #[derive(Clone, Debug)]
 pub struct Battery {
@@ -65,7 +67,11 @@ impl Battery {
     pub fn solve(&self, p_w: f64) -> (f64, f64) {
         let (e, r) = (self.ocv(), self.resistance());
         let disc = e * e - 4.0 * r * p_w.max(0.0);
-        let v = if disc > 0.0 { 0.5 * (e + disc.sqrt()) } else { 0.5 * e }; // collapse: cap at max power
+        let v = if disc > 0.0 {
+            0.5 * (e + disc.sqrt())
+        } else {
+            0.5 * e
+        }; // collapse: cap at max power
         (v, p_w.max(0.0) / v)
     }
     pub fn drain(&mut self, current_a: f64, dt: f64) {
@@ -93,7 +99,12 @@ impl World {
     pub fn surface_below(&self, n: f64, e: f64, d: f64) -> f64 {
         let mut surf = 0.0f64; // floor
         for b in &self.boxes {
-            if n >= b.min[0] && n <= b.max[0] && e >= b.min[1] && e <= b.max[1] && b.min[2] >= d - 1e-9 {
+            if n >= b.min[0]
+                && n <= b.max[0]
+                && e >= b.min[1]
+                && e <= b.max[1]
+                && b.min[2] >= d - 1e-9
+            {
                 surf = surf.min(b.min[2]); // top face (more negative = higher)
             }
         }
@@ -204,9 +215,15 @@ pub struct Quad {
 fn rot(q: &[f64; 4], v: [f64; 3]) -> [f64; 3] {
     let [w, x, y, z] = *q;
     [
-        (1.0 - 2.0 * (y * y + z * z)) * v[0] + 2.0 * (x * y - w * z) * v[1] + 2.0 * (x * z + w * y) * v[2],
-        2.0 * (x * y + w * z) * v[0] + (1.0 - 2.0 * (x * x + z * z)) * v[1] + 2.0 * (y * z - w * x) * v[2],
-        2.0 * (x * z - w * y) * v[0] + 2.0 * (y * z + w * x) * v[1] + (1.0 - 2.0 * (x * x + y * y)) * v[2],
+        (1.0 - 2.0 * (y * y + z * z)) * v[0]
+            + 2.0 * (x * y - w * z) * v[1]
+            + 2.0 * (x * z + w * y) * v[2],
+        2.0 * (x * y + w * z) * v[0]
+            + (1.0 - 2.0 * (x * x + z * z)) * v[1]
+            + 2.0 * (y * z - w * x) * v[2],
+        2.0 * (x * z - w * y) * v[0]
+            + 2.0 * (y * z + w * x) * v[1]
+            + (1.0 - 2.0 * (x * x + y * y)) * v[2],
     ]
 }
 fn conj(q: &[f64; 4]) -> [f64; 4] {
@@ -246,11 +263,17 @@ impl Quad {
             if line.is_empty() {
                 continue;
             }
-            let (k, v) = line.split_once('=').ok_or(format!("line {}: expected key = value", ln + 1))?;
-            let v: f64 = v.trim().parse().map_err(|_| format!("line {}: bad number", ln + 1))?;
+            let (k, v) = line
+                .split_once('=')
+                .ok_or(format!("line {}: expected key = value", ln + 1))?;
+            let v: f64 = v
+                .trim()
+                .parse()
+                .map_err(|_| format!("line {}: bad number", ln + 1))?;
             match k.trim() {
                 "pack_resistance_ohm" => {
-                    self.battery.cell_resistance_ohm = v * self.battery.parallel as f64 / self.battery.series as f64
+                    self.battery.cell_resistance_ohm =
+                        v * self.battery.parallel as f64 / self.battery.series as f64
                 }
                 "thrust_expo" => self.p.thrust_expo = v,
                 // K = 4 Tmax / (m Vref^2)
@@ -316,7 +339,9 @@ impl Physics for Quad {
         // rotor speed command: thrust ∝ ω², and ArduPilot assumes
         // thrust ∝ (1-e)c + e c²  =>  ω_cmd = sqrt((1-e)c + e c²) · vscale
         let mut thrust = [0.0; 4];
-        let surface = self.world.surface_below(self.pos[0], self.pos[1], self.pos[2]);
+        let surface = self
+            .world
+            .surface_below(self.pos[0], self.pos[1], self.pos[2]);
         let h_agl = surface - self.pos[2];
         let ge = self.ground_effect_factor(h_agl + p.rotor_height_m);
         let mut p_elec = p.avionics_w;
@@ -362,7 +387,11 @@ impl Physics for Quad {
             f_body[k] = -p.drag_lin[k] * vb[k] - p.drag_quad[k] * vb[k] * vb[k].abs();
         }
         f_body[2] -= total;
-        let sf_kin = [f_body[0] / p.mass_kg, f_body[1] / p.mass_kg, f_body[2] / p.mass_kg];
+        let sf_kin = [
+            f_body[0] / p.mass_kg,
+            f_body[1] / p.mass_kg,
+            f_body[2] / p.mass_kg,
+        ];
         let f_e = rot(&self.q, sf_kin);
         let mut acc = [f_e[0], f_e[1], f_e[2] + G];
 
@@ -398,7 +427,9 @@ impl Physics for Quad {
             self.vel[k] += acc[k] * dt;
             self.pos[k] += self.vel[k] * dt;
         }
-        let surface = self.world.surface_below(self.pos[0], self.pos[1], self.pos[2] - 0.05);
+        let surface = self
+            .world
+            .surface_below(self.pos[0], self.pos[1], self.pos[2] - 0.05);
         if self.pos[2] > surface {
             self.pos[2] = surface;
             self.vel[2] = self.vel[2].min(0.0);
@@ -427,7 +458,8 @@ impl Physics for Quad {
         for k in 0..4 {
             s.rpm[k] = (self.rotor[k] * w_max_rpm) as f32;
         }
-        s.valid_mask |= ffi::has_rangefinder(0) | ffi::HAS_BATTERY | ffi::HAS_RPM | ffi::HAS_HEIGHT_AGL;
+        s.valid_mask |=
+            ffi::has_rangefinder(0) | ffi::HAS_BATTERY | ffi::HAS_RPM | ffi::HAS_HEIGHT_AGL;
         Ok(s)
     }
 }
@@ -446,7 +478,10 @@ mod tests {
     fn apply_params_round_trip() {
         let mut q = Quad::sitl_default();
         let k_true = 4.0 * q.p.max_thrust_n / (q.p.mass_kg * q.p.ref_voltage.powi(2));
-        q.apply_params(&format!("k_thrust = {k_true}\npack_resistance_ohm = 0.05 # x\nthrust_expo=0.5")).unwrap();
+        q.apply_params(&format!(
+            "k_thrust = {k_true}\npack_resistance_ohm = 0.05 # x\nthrust_expo=0.5"
+        ))
+        .unwrap();
         assert!((q.p.max_thrust_n - QuadParams::sitl_default().max_thrust_n).abs() < 1e-9);
         assert!((q.battery.resistance() - 0.05).abs() < 1e-12);
         assert_eq!(q.p.thrust_expo, 0.5);
@@ -512,12 +547,20 @@ mod tests {
             b = low.step(&pwm(1600)).unwrap();
         }
         assert!(b.battery_voltage_v < a.battery_voltage_v - 0.5);
-        assert!(-b.accel_body_mps2[2] < -a.accel_body_mps2[2], "less thrust on a low pack");
+        assert!(
+            -b.accel_body_mps2[2] < -a.accel_body_mps2[2],
+            "less thrust on a low pack"
+        );
     }
 
     #[test]
     fn table_changes_height_agl_and_is_landable() {
-        let world = World { boxes: vec![Box3 { min: [-0.5, -0.5, -0.75], max: [0.5, 0.5, 0.0] }] };
+        let world = World {
+            boxes: vec![Box3 {
+                min: [-0.5, -0.5, -0.75],
+                max: [0.5, 0.5, 0.0],
+            }],
+        };
         let mut q = Quad::indoor_18650().with_world(world).at([0.0, 0.0, -1.5]);
         let s = q.step(&pwm(0)).unwrap();
         assert!((s.height_agl_m - 0.75).abs() < 0.01, "{}", s.height_agl_m);
@@ -527,7 +570,11 @@ mod tests {
         for _ in 0..2400 {
             s = q.step(&pwm(0)).unwrap();
         }
-        assert!((s.pos_ned_m[2] + 0.75).abs() < 0.01, "rests on table top: {:?}", s.pos_ned_m);
+        assert!(
+            (s.pos_ned_m[2] + 0.75).abs() < 0.01,
+            "rests on table top: {:?}",
+            s.pos_ned_m
+        );
         assert!((s.accel_body_mps2[2] + G).abs() < 1e-6);
     }
 }

@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+message: "If you use this software in academic work, please cite it as below."
+title: "rust-sitl: real autopilot firmware with Rust vehicle physics (in-process, PX4, browser and HITL)"
+type: software
+authors:
+  - family-names: "Kuroswiski"
+    given-names: "André Rossi"
+repository-code: "https://github.com/andrekuros/rust-sitl"
+license: GPL-3.0-or-later
+version: 0.1.0
+date-released: "2026-11-28"
+keywords:
+  - ArduPilot
+  - PX4
+  - SITL
+  - hardware-in-the-loop
+  - multirotor simulation
+  - Rust
+  - WebAssembly
+  - system identification

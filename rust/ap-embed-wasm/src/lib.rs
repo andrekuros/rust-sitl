@@ -33,15 +33,30 @@ impl Physics for BrowserPhysics {
         let (_, _, soc) = self.quad.battery_state();
         let vals: [f64; NSTATE] = [
             s.timestamp_s,
-            s.pos_ned_m[0], s.pos_ned_m[1], s.pos_ned_m[2],
-            s.vel_ned_mps[0], s.vel_ned_mps[1], s.vel_ned_mps[2],
-            s.quat_wxyz[0], s.quat_wxyz[1], s.quat_wxyz[2], s.quat_wxyz[3],
-            s.gyro_body_rps[0], s.gyro_body_rps[1], s.gyro_body_rps[2],
-            s.battery_voltage_v as f64, s.battery_current_a as f64, soc,
+            s.pos_ned_m[0],
+            s.pos_ned_m[1],
+            s.pos_ned_m[2],
+            s.vel_ned_mps[0],
+            s.vel_ned_mps[1],
+            s.vel_ned_mps[2],
+            s.quat_wxyz[0],
+            s.quat_wxyz[1],
+            s.quat_wxyz[2],
+            s.quat_wxyz[3],
+            s.gyro_body_rps[0],
+            s.gyro_body_rps[1],
+            s.gyro_body_rps[2],
+            s.battery_voltage_v as f64,
+            s.battery_current_a as f64,
+            soc,
             s.height_agl_m as f64,
-            input.servos_pwm[0] as f64, input.servos_pwm[1] as f64,
-            input.servos_pwm[2] as f64, input.servos_pwm[3] as f64,
-            s.rc_pwm[2] as f64, s.rc_pwm[4] as f64, s.rc_pwm[6] as f64,
+            input.servos_pwm[0] as f64,
+            input.servos_pwm[1] as f64,
+            input.servos_pwm[2] as f64,
+            input.servos_pwm[3] as f64,
+            s.rc_pwm[2] as f64,
+            s.rc_pwm[4] as f64,
+            s.rc_pwm[6] as f64,
             1.0, // "has stepped" flag
         ];
         for (a, v) in STATE.iter().zip(vals) {
@@ -60,7 +75,11 @@ pub extern "C" fn ap_embed_wasm_register(model: u32) -> i32 {
     for (a, v) in RC.iter().zip(rc) {
         a.store(v, Relaxed);
     }
-    let quad = if model == 1 { Quad::indoor_18650() } else { Quad::sitl_default() };
+    let quad = if model == 1 {
+        Quad::indoor_18650()
+    } else {
+        Quad::sitl_default()
+    };
     match register_physics(Box::new(BrowserPhysics { quad })) {
         Ok(()) => 0,
         Err(_) => -1,

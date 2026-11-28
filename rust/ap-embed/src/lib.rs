@@ -17,8 +17,8 @@ pub mod ffi;
 pub mod hitl_link;
 pub mod json_link;
 pub mod mavlink_min;
-pub mod px4_link;
 pub mod models;
+pub mod px4_link;
 pub mod quad;
 pub mod scenario;
 pub mod web;
@@ -59,9 +59,20 @@ struct Host {
 }
 
 #[cfg_attr(not(feature = "link"), allow(dead_code))]
-unsafe extern "C" fn tramp_init(user: *mut c_void, lat: f64, lng: f64, alt: f32, yaw: f32) -> c_int {
+unsafe extern "C" fn tramp_init(
+    user: *mut c_void,
+    lat: f64,
+    lng: f64,
+    alt: f32,
+    yaw: f32,
+) -> c_int {
     let host = &mut *(user as *mut Host);
-    let home = Home { lat_deg: lat, lng_deg: lng, alt_m: alt, yaw_deg: yaw };
+    let home = Home {
+        lat_deg: lat,
+        lng_deg: lng,
+        alt_m: alt,
+        yaw_deg: yaw,
+    };
     match catch_unwind(AssertUnwindSafe(|| host.physics.init(home))) {
         Ok(Ok(())) => 0,
         Ok(Err(e)) => {
@@ -133,7 +144,11 @@ pub fn run_firmware(physics: impl Physics + 'static, args: &[&str]) -> i32 {
     register_physics(Box::new(physics)).expect("register physics");
 
     let mut argv_s: Vec<CString> = vec![CString::new("ap-embed").unwrap()];
-    argv_s.extend(["--model", "embed"].iter().map(|s| CString::new(*s).unwrap()));
+    argv_s.extend(
+        ["--model", "embed"]
+            .iter()
+            .map(|s| CString::new(*s).unwrap()),
+    );
     argv_s.extend(args.iter().map(|s| CString::new(*s).unwrap()));
     let mut argv: Vec<*const std::os::raw::c_char> = argv_s.iter().map(|s| s.as_ptr()).collect();
     argv.push(std::ptr::null());
@@ -160,7 +175,9 @@ pub struct ChannelPhysics {
 
 impl Physics for ChannelPhysics {
     fn init(&mut self, home: Home) -> Result<(), String> {
-        self.to_host.send(FirmwareEvent::Init(home)).map_err(|e| e.to_string())
+        self.to_host
+            .send(FirmwareEvent::Init(home))
+            .map_err(|e| e.to_string())
     }
     fn step(&mut self, input: &ServoFrame) -> Result<VehicleState, String> {
         self.to_host
@@ -198,7 +215,11 @@ impl Stepper {
             .stack_size(64 << 20) // SITL fills large stacks; be generous
             .spawn(move || firmware(physics))
             .expect("spawn firmware thread");
-        Stepper { from_fw, to_fw, _thread: thread }
+        Stepper {
+            from_fw,
+            to_fw,
+            _thread: thread,
+        }
     }
 
     /// Start the real firmware (only one per process).
@@ -218,7 +239,9 @@ impl Stepper {
 
     /// Answer the pending `Servos` event.
     pub fn submit(&self, state: VehicleState) -> Result<(), String> {
-        self.to_fw.send(state).map_err(|_| "firmware gone".to_string())
+        self.to_fw
+            .send(state)
+            .map_err(|_| "firmware gone".to_string())
     }
 }
 
@@ -231,7 +254,13 @@ mod tests {
 
     /// A stand-in for ArduPilot: init, then N frames at fixed hover PWM.
     fn fake_firmware(mut p: ChannelPhysics, frames: usize, pwm: u16) {
-        p.init(Home { lat_deg: -23.2, lng_deg: -45.86, alt_m: 600.0, yaw_deg: 0.0 }).unwrap();
+        p.init(Home {
+            lat_deg: -23.2,
+            lng_deg: -45.86,
+            alt_m: 600.0,
+            yaw_deg: 0.0,
+        })
+        .unwrap();
         let mut f = ServoFrame::default();
         for i in 0..frames {
             f.firmware_time_us = i as u64 * 2500;
@@ -288,7 +317,11 @@ mod tests {
         };
         let (a, b) = (run(), run());
         assert_eq!(a.pos_ned_m, b.pos_ned_m, "bit-for-bit identical");
-        assert!(a.pos_ned_m[2] < -1.0, "1750 PWM should climb: {:?}", a.pos_ned_m);
+        assert!(
+            a.pos_ned_m[2] < -1.0,
+            "1750 PWM should climb: {:?}",
+            a.pos_ned_m
+        );
     }
 
     #[test]
@@ -302,6 +335,9 @@ mod tests {
         let vt = make_vtable(Box::new(Boom));
         let mut out = VehicleState::default();
         let rc = unsafe { (vt.step.unwrap())(vt.user, &ServoFrame::default(), &mut out) };
-        assert_eq!(rc, -1, "panic must become an error code, not unwind into C++");
+        assert_eq!(
+            rc, -1,
+            "panic must become an error code, not unwind into C++"
+        );
     }
 }

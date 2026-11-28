@@ -1,184 +1,88 @@
-# ap-embed — real autopilot firmware, Rust physics
+# rust-sitl
 
-A modern, research-oriented alternative to ArduPilot SITL's physics side, which keeps the real flight code.
+**Real autopilot firmware, Rust vehicle physics.** This is a modern, research-oriented alternative to the physics side of ArduPilot SITL. It keeps the real flight code: EKF3, controllers, modes, MAVLink, parameters and SITL's sensor models all run unchanged. The vehicle physics is written in Rust (crate `ap-embed`), and the same physics drives every target below.
 
-The ArduPilot firmware (EKF3, controllers, modes, MAVLink, parameters, SITL sensor models) is compiled unchanged. The vehicle physics is in Rust, and the same physics drives:
-
-| Target | How | Verified |
+| Target | How it connects | Status |
 |---|---|---|
-| **ArduPilot, in-process** | firmware linked into the Rust program (C ABI, `--model embed`) | takeoff/hover/land; full scripted flight bit-identical across runs |
-| **ArduPilot, separate process** | stock binary over the JSON/UDP backend (`JsonLink`) | takeoff/hover/land, no patch needed |
-| **PX4** | PX4's simulator MAVLink, lockstep TCP 4560 (`Px4Link`) | takeoff/hover/land on PX4 main |
-| **Browser** | ArduPilot `wasm` board + Rust physics in **one WebAssembly module** | boots, arms, takes off, holds 2.6 m at 1× real time in Chrome |
-| **Real flight controller (HITL)** | `EmbedSerial` backend on a Simulation-on-Hardware board ↔ `hitl_bridge` on the PC | CubeOrange firmware builds (1.48 MB); protocol tested over a serial stream; ArduPilot autotest passes |
-| **Python / RL** | host-driven stepping as a Gymnasium environment | agent holds 3.000 ± 0.003 m; replay bit-identical |
+| ArduPilot, in-process | firmware linked into the Rust program (C ABI, `--model embed`) | flies; scripted flights bit-identical |
+| ArduPilot, separate process | stock binary over the JSON/UDP backend | flies, no patch needed |
+| PX4 | PX4's simulator MAVLink, lockstep TCP 4560 | flies |
+| Browser | ArduCopter + Rust physics in one WebAssembly module | flies at 1× in Chrome |
+| Real flight controller (HITL) | `EmbedSerial` backend ↔ `hitl_bridge` on the PC | firmware builds; **not yet run on a board** |
+| Python / RL | host-driven stepping as a Gymnasium env | works; replay bit-identical |
 
-Status, 2026-11-27: ArduPilot master `caa5f0d` plus the patch series in `ardupilot/patches/` (5 commits, +897 lines), and PX4 main `91e37e39`. **Not yet run on physical hardware.**
+![Live UI during a hover](docs/images/ui-hover.png)
 
-![GPS-denied flight UI](docs/ui-hover.png)
+## Headline results
 
-## Results (2-core cloud VM)
+These were measured on a 2-core cloud VM. Methods are in [docs/results.md](docs/results.md).
 
-**Speed**, flat out, disarmed (`scripts/bench.py`, 2 runs each):
-
-| Setup | × real time |
-|---|---|
-| Stock SITL, built-in C++ quad | 117 (115–119) |
-| Stock SITL + Rust physics over JSON/UDP | 52 (47–57) |
-| **Firmware + Rust physics in one process** | **127 (123–131)** |
-
-Embedding is ~2.4× faster than the JSON link and slightly faster than stock SITL; the firmware (mostly EKF3) dominates the cost.
-
-**Determinism.** A full scripted flight (arm, climb, roll/pitch doublets, throttle steps, yaw, LAND), driven by RC at sim timestamps with no ground station, run twice:
-- the 5,752-row ground-truth traces are byte-identical;
-- all 15,803 DataFlash records match: IMU, BARO, GPS, XKF1/4, ATT, RCOU, CTUN.
-
-GPS week time is excluded because SITL seeds it from the wall clock.
-
-**System identification** (`scripts/sysid.py`). The method was validated on simulated logs, where the true parameters are known:
-
-| Parameter | True | Fitted | Error |
-|---|---|---|---|
-| pack resistance | 20.00 mΩ | 19.99 mΩ | −0.0% |
-| thrust coefficient K | 0.10603 | 0.10501 | −1.0% |
-| thrust expo | 0.650 | 0.635 | −2.3% |
-| vertical drag, linear | 0.100 | 0.112 | +11.6% |
-| vertical drag, quadratic | 0.033 | 0.024 ± 0.011 | −27.5% (≈1σ) |
-
-ArduPilot's own learned hover throttle came out at 0.390, the model's design value.
-
-Re-flying an unseen scenario with the fitted parameters reproduces the true model. RMS differences: altitude 2 mm, battery 1 mV, motor PWM 0.9 µs. A 10%-wrong model shows 84 mm, 0.59 V and 28.6 µs.
-
-So when validating against real flights, **compare motor outputs and battery voltage, not just trajectory**. The controller hides model error in the trajectory.
-
-**Indoor quad, GPS-denied** (`params/indoor_flow.parm`: optical flow plus downward rangefinder, emulated by SITL from the Rust world):
-- LOITER holds position after stick nudges;
-- EKF height error ≤ 4 cm against truth;
-- over a 0.75 m table (`--box`), surface tracking climbs to keep distance, then descends after leaving it.
-
-## How it works
-
-ArduPilot's firmware owns its loop. Physics is stepped from inside the scheduler's sleep:
-
-`delay_microseconds → wait_clock → _fdm_input_step → sitl_model->update()`
-
-and the sim clock is set from the physics timestamp. `SITL::Embed` is a backend like `SIM_JSON`, minus the socket and parser: it calls the host synchronously through `ap_embed.h`.
-
-`main()` is the macro `AP_MAIN`. `scripts/make_embed_lib.sh` renames the symbol in one object file (`objcopy`), so one normal `./waf copter` build serves both stock and embedded use.
-
-```
- one Rust process
- ┌─────────────────────────────────────────────────────────────────────┐
- │ ap_main()  ← ArduCopter, unmodified flight code                      │
- │   loop() → scheduler sleeps → SITL::Embed::update(servos)            │
- │                                └─ vtable.step() ─► Rust Physics      │
- │                                ◄─ ground truth + RC + height AGL ─┘  │
- │   SITL sensor layer (noise/bias/lag/flow/rangefinder) → EKF3 → PWM   │
- │   MAVLink as usual → QGroundControl / Mission Planner                │
- └─────────────────────────────────────────────────────────────────────┘
-```
-
-**C ABI v2** (`include/ap_embed.h`) has three callbacks and two plain structs, append-only and versioned:
-- Firmware → host: servo PWM and wind.
-- Host → firmware: position, velocity, quaternion, gyro, specific force; optional rangefinders, battery, RPM, airspeed and wind.
-- New in v2: the **RC receiver input**, which enables scripted, reproducible flights.
-- New in v2: **height above the surface below**, which feeds flow and rangefinder over tables and boxes.
-
-`tests/abi_layout.rs` checks C and Rust `sizeof`/`offsetof`.
-
-**Pitfall, documented and tested.** SITL enables floating-point exception traps for the whole process. Host physics that would silently produce inf/NaN in plain Rust *aborts the firmware*. `tests/fpe_clean.rs` runs every model under those traps.
-
-## Repository layout
-
-```
-include/ap_embed.h                     C ABI v2
-ardupilot/patches/0001..0005-*.patch   ArduPilot series (one subsystem per commit, each builds)
-ardupilot/PR_DESCRIPTION.md            draft upstream PR text (not submitted)
-ardupilot/libraries/...                copies of the new ArduPilot files, for reading
-params/                                quad_x, scenario, sysid, indoor_18650, indoor_flow
-rust/ap-embed/src/
-  lib.rs           Physics trait, run_firmware (callback), Stepper (host-driven), register_physics
-  ffi.rs           #[repr(C)] mirror of ap_embed.h
-  quad.rs          Quad: 18650 pack (OCV, R, capacity), V-dependent thrust, ESC lag, ground effect,
-                   drag, indoor World with boxes; presets sitl_default / indoor_18650; apply_params
-  models.rs        SimpleQuad (minimal reference)
-  scenario.rs      RC timelines at sim time (hop, sysid, flow); text format
-  json_link.rs     JsonLink: stock ArduPilot over UDP
-  px4_link.rs      Px4Link: PX4 lockstep + sensor set (IMU, mag, ISA baro, GPS, ground truth), seeded noise
-  mavlink_min.rs   dependency-free MAVLink v2 (byte-identical to pymavlink, tested)
-  hitl_link.rs     HitlLink: PC side of EmbedSerial (firmware-time sub-stepping)
-  web.rs, web/     zero-dependency HTTP/SSE UI with bundled three.js (works offline)
-rust/ap-embed/examples/
-  hover            embedded firmware + web UI          scenario     scripted flights, traces, --box, --params
-  json_hover       physics for stock ArduPilot (JSON)  px4_hover    physics for PX4
-  gym_server       host-driven stepping over pipes     hitl_bridge  physics for a real board (--serial) or SITL (--tcp)
-rust/ap-embed-wasm/                    staticlib linked into the ArduPilot wasm build
-web-wasm/index.html                    browser app (3D view, arm/takeoff/land/modes/sticks, MAVLink console)
-python/ap_embed_env.py, demo_gym.py    Gymnasium environment + demo agent
-scripts/
-  make_embed_lib.sh  link_wasm.sh  serve_wasm.py
-  flight_test.py  px4_flight_test.py  bench.py  det_compare.py
-  sysid.py  compare_traces.py  trace_summary.py
-docs/                                  screenshots
-```
+- **Speed:** 127× real time with the firmware and physics in one process. Stock SITL ran at 117× and the JSON link at 52×.
+- **Determinism:** a full scripted flight, run twice, gives byte-identical ground truth and 15,803 of 15,803 identical DataFlash records.
+- **System identification:** recovers pack resistance (−0.0%), thrust coefficient (−1.0%) and thrust expo (−2.3%) from a flight log.
+- **Indoor GPS-denied flight:** optical-flow LOITER holds position, with EKF height error ≤ 4 cm, and surface tracking works over a table.
 
 ## Quick start
 
 ```bash
-# ArduPilot with the series
+# 1. ArduPilot with the patch series
 git clone --recursive https://github.com/ArduPilot/ardupilot && cd ardupilot
-git checkout caa5f0d && git am /path/to/ap-embed/ardupilot/patches/*.patch
+git checkout caa5f0d && git am /path/to/rust-sitl/ardupilot/patches/*.patch
 ./waf configure --board sitl && ./waf copter
 
-# library + Rust
-/path/to/ap-embed/scripts/make_embed_lib.sh . /tmp/embed-lib
-cd /path/to/ap-embed/rust/ap-embed
+# 2. firmware library + Rust
+/path/to/rust-sitl/scripts/make_embed_lib.sh . /tmp/embed-lib
+cd /path/to/rust-sitl/rust/ap-embed
+cargo test                                   # 33 tests, no ArduPilot needed
 AP_EMBED_LIB=/tmp/embed-lib/libarducopter_embed.a cargo build --release --features link --examples
-cargo test                      # 33 tests, no ArduPilot needed
 
-P=/path/to/ap-embed/params; D=$ARDUPILOT/Tools/autotest/default_params/copter.parm
-# 1. interactive: UI on http://127.0.0.1:8080, GCS on UDP 14550
-target/release/examples/hover --defaults $D,$P/quad_x.parm --serial0 udpclient:127.0.0.1:14550
-# 2. scripted, reproducible flight (no GCS); also --timeline sysid|flow|file, --model indoor, --box ...
-target/release/examples/scenario --timeline hop --trace truth.csv -- --defaults $D,$P/scenario.parm --speedup 1000
-# 3. GPS-denied indoor quad on optical flow
-target/release/examples/scenario --model indoor --timeline flow -- \
-    --defaults $D,$P/scenario.parm,$P/indoor_18650.parm,$P/indoor_flow.parm --speedup 1000
-# 4. fit a model from a log (real or simulated), then fly with it
-python3 ../../scripts/sysid.py logs/00000001.BIN --mass 0.6 --out fitted.params
-target/release/examples/scenario --params fitted.params ...
-# 5. PX4
-target/release/examples/px4_hover &
-(cd $PX4/build/px4_sitl_default/rootfs && PX4_SIM_MODEL=gazebo-classic_iris ../bin/px4 -d ../etc)
-# 6. Python / RL
-python3 ../../python/demo_gym.py --ardupilot $ARDUPILOT
-# 7. HITL: flash CubeOrange-SimOnHW-Embed, USB-serial adapter on TELEM1
-target/release/examples/hitl_bridge --serial /dev/ttyUSB0
+# 3. fly: browser UI on http://127.0.0.1:8080, ground station on UDP 14550
+target/release/examples/hover \
+  --defaults $ARDUPILOT/Tools/autotest/default_params/copter.parm,../../params/quad_x.parm \
+  --serial0 udpclient:127.0.0.1:14550
 ```
 
-**Browser build:**
-1. `./waf configure --board wasm && ./waf copter` with emsdk active.
-2. Build `rust/ap-embed-wasm` with nightly: `RUSTFLAGS="-C target-feature=+atomics,+bulk-memory,+mutable-globals" cargo +nightly build -Zbuild-std=std,panic_abort --target wasm32-unknown-emscripten --release`.
-3. Run `scripts/link_wasm.sh <ardupilot> out/`, then `scripts/serve_wasm.py out/`.
+[docs/getting-started.md](docs/getting-started.md) walks through this with prerequisites and a first automated flight.
 
-The page needs cross-origin isolation (COOP/COEP headers) for WebAssembly threads, so it can't be opened as a plain file.
+## Documentation
 
-## Known constraints
+| Guide | What's in it |
+|---|---|
+| [Getting started](docs/getting-started.md) | prerequisites, builds, first flight, the web UI |
+| [Architecture](docs/architecture.md) | how the firmware and physics share a process, driving modes, licensing |
+| [C ABI](docs/c-abi.md) | `ap_embed.h` structs, flags, conventions, versioning |
+| [Physics models](docs/physics-models.md) | `Quad` (18650 pack, ground effect, indoor world), `SimpleQuad`, parameter files |
+| [Scenarios & determinism](docs/scenarios.md) | RC timelines at sim time, reproducible flights, log comparison |
+| [System identification](docs/system-identification.md) | fitting a model from DataFlash logs and validating it |
+| [Indoor flight](docs/indoor-flight.md) | the 18650 indoor quad, optical flow without GPS, obstacles |
+| [Python / Gymnasium](docs/python-gym.md) | the RL environment and its protocol |
+| Targets: [ArduPilot](docs/targets/ardupilot.md) · [PX4](docs/targets/px4.md) · [Browser](docs/targets/browser.md) · [HITL](docs/targets/hitl.md) | per-target setup |
+| [Results](docs/results.md) | every measurement and how to reproduce it |
+| [Troubleshooting](docs/troubleshooting.md) | known pitfalls and their fixes |
+| [ArduPilot upstream](docs/ardupilot-upstream.md) | the patch series and the draft PR |
 
-1. **One vehicle per process** (ArduPilot singletons). For swarms, use one process per vehicle.
-2. **No in-process reboot.** The host gets `on_exit(-1)` and restarts the process; the Gymnasium env does this per episode.
-3. **HITL is untested on a physical board.**
-   - Real-time timing comes from firmware-time sub-stepping, which needs to be checked on hardware.
-   - Latency budget: USB round trips must stay well under a frame.
-   - Only Copter quad-X models so far.
-4. **Licence.** Binaries with ArduPilot linked in, and the browser build, are GPLv3 when you distribute them. `JsonLink`, `Px4Link` and `hitl_bridge` keep the simulator separable.
-5. **Model parameters for the indoor quad are estimates.** Fit them from real flights with `sysid.py`. Motor time constant and inertia need faster logging than the 10 Hz RCOU used here.
-6. The browser build needs nightly Rust (atomics std) and COOP/COEP hosting.
+## Repository layout
 
-## Next steps
+```
+include/ap_embed.h        C ABI shared with ArduPilot (v2)
+ardupilot/                patch series for ArduPilot + copies of the new files + draft PR text
+rust/ap-embed/            the Rust crate: physics, links (JSON, PX4, HITL), scenarios, web UI, examples
+rust/ap-embed-wasm/       glue for the browser build (linked into ArduPilot's wasm board)
+web-wasm/                 the browser app
+python/                   Gymnasium environment + demo
+params/                   ArduPilot parameter files (X frame, scenarios, sysid, indoor quad, optical flow)
+scripts/                  build helpers, flight tests, benchmark, determinism, sysid, trace tools
+docs/                     guides and images
+```
 
-1. Fly real logs from the drone through `sysid.py` and validate with `compare_traces.py` (motor PWM, voltage).
-2. Bench-test HITL on a CubeOrange (or a Matek/Pixhawk with a SimOnHW hwdef), and measure USB latency.
-3. Add motor time constant and inertia identification from high-rate logs (`INS_LOG_BAT_*`, raw IMU).
-4. Submit the ArduPilot series (see `ardupilot/PR_DESCRIPTION.md` for the open questions).
-5. Make PX4 determinism and multi-vehicle runs reproducible; add a gym wrapper for PX4.
+## Status and limits
+
+- **One vehicle per process,** because ArduPilot uses global singletons. Run one process per vehicle for swarms.
+- **No in-process reboot.** The host is told and restarts the process.
+- **HITL is built and tested over a serial stream, but not yet on a physical board.**
+- **Indoor quad parameters are estimates** until fitted from real flights.
+- **Licence:** GPL-3.0-or-later ([LICENSE](LICENSE)). Binaries with ArduPilot linked in are GPLv3. The JSON, PX4 and HITL links keep the simulator separable from the firmware.
+
+## Citing
+
+If you use this in academic work, see [CITATION.cff](CITATION.cff).

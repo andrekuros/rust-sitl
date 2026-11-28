@@ -1,6 +1,7 @@
-From 77f1e7d3b080420a50b5bf3d5b958497192795b1 Mon Sep 17 00:00:00 2001
-From: Claude <noreply@anthropic.com>
-Date: Fri, 27 Nov 2026 18:25:06 -0300
+From 7e343be6ab7c2b614f9575ce44628e4862cc8540 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Andr=C3=A9=20Rossi=20Kuroswiski?=
+ <18732953+andrekuros@users.noreply.github.com>
+Date: Sat, 28 Nov 2026 00:03:34 -0300
 Subject: [PATCH 3/5] AP_HAL: allow EmbedSerial as the Simulation-on-Hardware
  frame class
 

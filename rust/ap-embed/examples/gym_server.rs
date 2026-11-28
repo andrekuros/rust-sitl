@@ -12,11 +12,7 @@
 //! radio). Same actions in => identical observations out (lockstep).
 //!
 //!   gym_server [--model sitl|indoor] -- <SITL args>
-use ap_embed::{
-    ffi,
-    quad::Quad,
-    FirmwareEvent, Physics, Stepper,
-};
+use ap_embed::{ffi, quad::Quad, FirmwareEvent, Physics, Stepper};
 use std::io::{BufRead, Write};
 use std::os::fd::FromRawFd;
 
@@ -30,14 +26,19 @@ fn parse_u16_array(s: &str, key: &str) -> Option<Vec<u16>> {
     let rest = &s[i..];
     let a = rest.find('[')? + 1;
     let b = rest[a..].find(']')? + a;
-    rest[a..b].split(',').map(|x| x.trim().parse::<u16>().ok()).collect()
+    rest[a..b]
+        .split(',')
+        .map(|x| x.trim().parse::<u16>().ok())
+        .collect()
 }
 
 fn parse_uint(s: &str, key: &str) -> Option<u64> {
     let i = s.find(&format!("\"{key}\""))?;
     let rest = &s[i + key.len() + 2..];
     let rest = rest.trim_start().strip_prefix(':')?.trim_start();
-    let end = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
+    let end = rest
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(rest.len());
     rest[..end].parse().ok()
 }
 
@@ -49,10 +50,18 @@ fn main() {
         args.drain(i..(i + 2).min(args.len()));
     }
     args.retain(|a| a != "--");
-    let mut sitl = vec!["--home".to_string(), "-23.2096,-45.8758,600,0".into(), "-w".into()];
+    let mut sitl = vec![
+        "--home".to_string(),
+        "-23.2096,-45.8758,600,0".into(),
+        "-w".into(),
+    ];
     sitl.extend(args);
 
-    let mut quad = if model == "indoor" { Quad::indoor_18650() } else { Quad::sitl_default() };
+    let mut quad = if model == "indoor" {
+        Quad::indoor_18650()
+    } else {
+        Quad::sitl_default()
+    };
     let dt = quad.p.dt_s;
     // The protocol gets a private copy of stdout; fd 1 is then pointed at
     // stderr so the firmware's printf()s can never interleave with it.

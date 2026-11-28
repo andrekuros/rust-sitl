@@ -42,7 +42,11 @@ fn main() -> std::io::Result<()> {
     let ui = take("--web").unwrap_or_else(|| "127.0.0.1:8080".into());
     let trace = take("--trace");
 
-    let quad = if model == "indoor" { Quad::indoor_18650() } else { Quad::sitl_default() };
+    let quad = if model == "indoor" {
+        Quad::indoor_18650()
+    } else {
+        Quad::sitl_default()
+    };
     let dt = quad.p.dt_s;
     let shared = web::Shared::default();
     if ui != "off" {
@@ -58,7 +62,10 @@ fn main() -> std::io::Result<()> {
                 "flow" => FLOW_LOITER_TIMELINE.to_string(),
                 f => std::fs::read_to_string(f)?,
             };
-            Box::new(Scenario::new(tapped, parse_timeline(&text).map_err(std::io::Error::other)?))
+            Box::new(Scenario::new(
+                tapped,
+                parse_timeline(&text).map_err(std::io::Error::other)?,
+            ))
         }
     };
 
@@ -71,7 +78,17 @@ fn main() -> std::io::Result<()> {
         if s.timestamp_s >= next {
             next += 0.1;
             if let Some(o) = out.as_mut() {
-                let _ = writeln!(o, "{:.3},{:.4},{:.4},{:.4},{:.3},{:.2},{}", s.timestamp_s, s.pos_ned_m[0], s.pos_ned_m[1], s.pos_ned_m[2], s.battery_voltage_v, s.battery_current_a, f.servos_pwm[0]);
+                let _ = writeln!(
+                    o,
+                    "{:.3},{:.4},{:.4},{:.4},{:.3},{:.2},{}",
+                    s.timestamp_s,
+                    s.pos_ned_m[0],
+                    s.pos_ned_m[1],
+                    s.pos_ned_m[2],
+                    s.battery_voltage_v,
+                    s.battery_current_a,
+                    f.servos_pwm[0]
+                );
                 if ((s.timestamp_s * 10.0).round() as u64).is_multiple_of(50) {
                     let _ = o.flush();
                 }
@@ -85,22 +102,35 @@ fn main() -> std::io::Result<()> {
         stream.set_nodelay(true)?;
         let mut link = HitlLink::new(stream);
         let r = link.run(physics.as_mut(), dt, &mut log);
-        eprintln!("[hitl_bridge] {} frames (max substeps {}), {:?}", link.frames, link.max_substeps, r);
+        eprintln!(
+            "[hitl_bridge] {} frames (max substeps {}), {:?}",
+            link.frames, link.max_substeps, r
+        );
         r
     } else if let Some(dev) = serial {
         // raw 8N1 at the requested baud (USB CDC ignores the baud)
-        let st = std::process::Command::new("stty").args(["-F", &dev, &baud, "raw", "-echo", "-hupcl"]).status()?;
+        let st = std::process::Command::new("stty")
+            .args(["-F", &dev, &baud, "raw", "-echo", "-hupcl"])
+            .status()?;
         if !st.success() {
             eprintln!("[hitl_bridge] warning: stty failed; is {dev} a serial device?");
         }
-        let port = std::fs::OpenOptions::new().read(true).write(true).open(&dev)?;
+        let port = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&dev)?;
         eprintln!("[hitl_bridge] serving physics on {dev}");
         let mut link = HitlLink::new(port);
         let r = link.run(physics.as_mut(), dt, &mut log);
-        eprintln!("[hitl_bridge] {} frames (max substeps {}), {:?}", link.frames, link.max_substeps, r);
+        eprintln!(
+            "[hitl_bridge] {} frames (max substeps {}), {:?}",
+            link.frames, link.max_substeps, r
+        );
         r
     } else {
-        eprintln!("usage: hitl_bridge --serial /dev/ttyACM1 | --tcp host:port  (see source header)");
+        eprintln!(
+            "usage: hitl_bridge --serial /dev/ttyACM1 | --tcp host:port  (see source header)"
+        );
         std::process::exit(2);
     }
 }

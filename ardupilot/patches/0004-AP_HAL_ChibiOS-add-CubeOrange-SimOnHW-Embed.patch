@@ -1,6 +1,7 @@
-From 6163fd37ddc0a5b03e5d2f82a81ab3e93ee48a70 Mon Sep 17 00:00:00 2001
-From: Claude <noreply@anthropic.com>
-Date: Fri, 27 Nov 2026 18:25:06 -0300
+From bda77d0ad76f61840059afe8ca56399c67a95782 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Andr=C3=A9=20Rossi=20Kuroswiski?=
+ <18732953+andrekuros@users.noreply.github.com>
+Date: Sat, 28 Nov 2026 00:03:34 -0300
 Subject: [PATCH 4/5] AP_HAL_ChibiOS: add CubeOrange-SimOnHW-Embed
 
 Simulation-on-Hardware with the vehicle physics on a PC, exchanged over

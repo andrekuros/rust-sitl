@@ -33,7 +33,11 @@ pub fn channel_index(name: &str) -> Option<usize> {
         "yaw" => Some(3),
         "mode" => Some(4),
         "arm" => Some(6),
-        n => n.parse::<usize>().ok().filter(|c| (1..=ffi::MAX_RC).contains(c)).map(|c| c - 1),
+        n => n
+            .parse::<usize>()
+            .ok()
+            .filter(|c| (1..=ffi::MAX_RC).contains(c))
+            .map(|c| c - 1),
     }
 }
 
@@ -48,9 +52,14 @@ pub fn parse_timeline(text: &str) -> Result<Vec<RcEvent>, String> {
         if f.len() != 3 {
             return Err(format!("line {}: expected `t channel pwm`", ln + 1));
         }
-        let t_s: f64 = f[0].parse().map_err(|_| format!("line {}: bad time", ln + 1))?;
-        let ch = channel_index(f[1]).ok_or_else(|| format!("line {}: unknown channel {}", ln + 1, f[1]))?;
-        let pwm: u16 = f[2].parse().map_err(|_| format!("line {}: bad pwm", ln + 1))?;
+        let t_s: f64 = f[0]
+            .parse()
+            .map_err(|_| format!("line {}: bad time", ln + 1))?;
+        let ch = channel_index(f[1])
+            .ok_or_else(|| format!("line {}: unknown channel {}", ln + 1, f[1]))?;
+        let pwm: u16 = f[2]
+            .parse()
+            .map_err(|_| format!("line {}: bad pwm", ln + 1))?;
         if !(800..=2200).contains(&pwm) {
             return Err(format!("line {}: pwm {pwm} out of range", ln + 1));
         }
@@ -75,7 +84,13 @@ impl<P> Scenario<P> {
         rc[2] = 1000; // throttle low
         rc[4] = 1000; // mode slot 1
         rc[6] = 1000; // arm switch off
-        Self { inner, events, next: 0, rc, channels: 8 }
+        Self {
+            inner,
+            events,
+            next: 0,
+            rc,
+            channels: 8,
+        }
     }
     pub fn rc(&self) -> &[u16] {
         &self.rc[..self.channels]
@@ -180,9 +195,23 @@ mod tests {
     #[test]
     fn parses_names_numbers_and_comments() {
         let ev = parse_timeline("# hi\n 2.0 throttle 1800\n1.0 arm 1900 # x\n3 12 1200\n").unwrap();
-        assert_eq!(ev[0], RcEvent { t_s: 1.0, ch: 6, pwm: 1900 });
+        assert_eq!(
+            ev[0],
+            RcEvent {
+                t_s: 1.0,
+                ch: 6,
+                pwm: 1900
+            }
+        );
         assert_eq!(ev[1].ch, 2);
-        assert_eq!(ev[2], RcEvent { t_s: 3.0, ch: 11, pwm: 1200 });
+        assert_eq!(
+            ev[2],
+            RcEvent {
+                t_s: 3.0,
+                ch: 11,
+                pwm: 1200
+            }
+        );
         assert!(parse_timeline("1 nope 1500").is_err());
         assert!(parse_timeline("1 roll 3000").is_err());
         assert!(parse_timeline(HOP_TIMELINE).unwrap().len() > 10);

@@ -20,7 +20,10 @@ struct Logged<P> {
 
 impl<P: Physics> Physics for Logged<P> {
     fn init(&mut self, home: Home) -> Result<(), String> {
-        eprintln!("[ap-embed] init home {:.6},{:.6} alt {:.1}", home.lat_deg, home.lng_deg, home.alt_m);
+        eprintln!(
+            "[ap-embed] init home {:.6},{:.6} alt {:.1}",
+            home.lat_deg, home.lng_deg, home.alt_m
+        );
         self.started = Instant::now();
         self.inner.init(home)
     }
@@ -40,7 +43,10 @@ impl<P: Physics> Physics for Logged<P> {
         Ok(s)
     }
     fn on_exit(&mut self, code: i32) {
-        eprintln!("[ap-embed] firmware exit code {code} after {} frames", self.frames);
+        eprintln!(
+            "[ap-embed] firmware exit code {code} after {} frames",
+            self.frames
+        );
     }
 }
 
@@ -59,7 +65,11 @@ fn main() {
         web::serve(&ui, shared.clone()).expect("start web UI");
     }
     let model = web::WebTap::new(SimpleQuad::default(), shared);
-    let physics = Logged { inner: model, frames: 0, started: Instant::now() };
+    let physics = Logged {
+        inner: model,
+        frames: 0,
+        started: Instant::now(),
+    };
     let rc = run_firmware(physics, &sitl_args);
     std::process::exit(rc);
 }

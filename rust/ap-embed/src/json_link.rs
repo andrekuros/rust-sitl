@@ -111,7 +111,12 @@ impl JsonLink {
             self.peer = Some(from);
             self.last_frame = None;
             physics
-                .init(Home { lat_deg: f64::NAN, lng_deg: f64::NAN, alt_m: f32::NAN, yaw_deg: 0.0 })
+                .init(Home {
+                    lat_deg: f64::NAN,
+                    lng_deg: f64::NAN,
+                    alt_m: f32::NAN,
+                    yaw_deg: 0.0,
+                })
                 .map_err(io::Error::other)?;
         }
         match self.last_frame {
@@ -121,7 +126,10 @@ impl JsonLink {
                 return Ok(false);
             }
             Some(f) if pkt.frame_count < f => {
-                eprintln!("[json_link] ArduPilot restarted (frame {} < {f})", pkt.frame_count);
+                eprintln!(
+                    "[json_link] ArduPilot restarted (frame {} < {f})",
+                    pkt.frame_count
+                );
             }
             _ => {}
         }
@@ -157,17 +165,32 @@ mod tests {
             b.extend((1000 + i).to_le_bytes());
         }
         let p = parse_servo_packet(&b).unwrap();
-        assert_eq!((p.frame_rate, p.frame_count, p.pwm.len(), p.pwm[3]), (400, 7, 16, 1003));
+        assert_eq!(
+            (p.frame_rate, p.frame_count, p.pwm.len(), p.pwm[3]),
+            (400, 7, 16, 1003)
+        );
         assert!(parse_servo_packet(&b[..20]).is_none());
     }
 
     #[test]
     fn encodes_required_fields() {
-        let mut s = VehicleState { timestamp_s: 1.5, quat_wxyz: [1.0, 0.0, 0.0, 0.0], ..Default::default() };
+        let mut s = VehicleState {
+            timestamp_s: 1.5,
+            quat_wxyz: [1.0, 0.0, 0.0, 0.0],
+            ..Default::default()
+        };
         s.valid_mask = crate::ffi::has_rangefinder(0);
         s.rangefinder_m[0] = 2.5;
         let j = encode_state(&s);
-        for key in ["\"timestamp\":1.5", "\"gyro\"", "\"accel_body\"", "\"position\"", "\"velocity\"", "\"quaternion\":[1,0,0,0]", "\"rng_1\":2.5"] {
+        for key in [
+            "\"timestamp\":1.5",
+            "\"gyro\"",
+            "\"accel_body\"",
+            "\"position\"",
+            "\"velocity\"",
+            "\"quaternion\":[1,0,0,0]",
+            "\"rng_1\":2.5",
+        ] {
             assert!(j.contains(key), "missing {key} in {j}");
         }
         assert!(j.ends_with("}\n"));
@@ -189,7 +212,9 @@ mod tests {
             assert!(link.serve_one(&mut quad).unwrap());
             let mut r = [0u8; 1024];
             let n = ap.recv(&mut r).unwrap();
-            assert!(std::str::from_utf8(&r[..n]).unwrap().contains("\"timestamp\""));
+            assert!(std::str::from_utf8(&r[..n])
+                .unwrap()
+                .contains("\"timestamp\""));
         }
         assert_eq!(link.frames, 3);
     }

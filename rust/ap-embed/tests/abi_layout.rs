@@ -26,7 +26,13 @@ int main(void) {
     )
     .unwrap();
     let exe = dir.join("l");
-    let Ok(st) = Command::new("cc").args(["-I", hdr]).arg(&src).arg("-o").arg(&exe).status() else {
+    let Ok(st) = Command::new("cc")
+        .args(["-I", hdr])
+        .arg(&src)
+        .arg("-o")
+        .arg(&exe)
+        .status()
+    else {
         eprintln!("no C compiler; skipping");
         return;
     };

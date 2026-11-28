@@ -27,8 +27,8 @@ pub struct SimpleQuad {
     t: f64,
     pos: [f64; 3],
     vel: [f64; 3],
-    q: [f64; 4], // w x y z, body->NED
-    w: [f64; 3], // body rates
+    q: [f64; 4],     // w x y z, body->NED
+    w: [f64; 3],     // body rates
     motor: [f64; 4], // 0..1
 }
 
@@ -95,9 +95,15 @@ fn rotate(q: &[f64; 4], v: [f64; 3]) -> [f64; 3] {
     // body -> earth
     let [w, x, y, z] = *q;
     [
-        (1.0 - 2.0 * (y * y + z * z)) * v[0] + 2.0 * (x * y - w * z) * v[1] + 2.0 * (x * z + w * y) * v[2],
-        2.0 * (x * y + w * z) * v[0] + (1.0 - 2.0 * (x * x + z * z)) * v[1] + 2.0 * (y * z - w * x) * v[2],
-        2.0 * (x * z - w * y) * v[0] + 2.0 * (y * z + w * x) * v[1] + (1.0 - 2.0 * (x * x + y * y)) * v[2],
+        (1.0 - 2.0 * (y * y + z * z)) * v[0]
+            + 2.0 * (x * y - w * z) * v[1]
+            + 2.0 * (x * z + w * y) * v[2],
+        2.0 * (x * y + w * z) * v[0]
+            + (1.0 - 2.0 * (x * x + z * z)) * v[1]
+            + 2.0 * (y * z - w * x) * v[2],
+        2.0 * (x * z - w * y) * v[0]
+            + 2.0 * (y * z + w * x) * v[1]
+            + (1.0 - 2.0 * (x * x + y * y)) * v[2],
     ]
 }
 
@@ -171,7 +177,11 @@ impl Physics for SimpleQuad {
             let qc = [self.q[0], -self.q[1], -self.q[2], -self.q[3]];
             rotate(&qc, self.vel)
         };
-        let f_body = [-drag * vb[0] / self.mass_kg, -drag * vb[1] / self.mass_kg, -total / self.mass_kg - drag * vb[2] / self.mass_kg];
+        let f_body = [
+            -drag * vb[0] / self.mass_kg,
+            -drag * vb[1] / self.mass_kg,
+            -total / self.mass_kg - drag * vb[2] / self.mass_kg,
+        ];
         let f_earth = rotate(&self.q, f_body);
         let mut acc = [f_earth[0], f_earth[1], f_earth[2] + G];
 
@@ -226,7 +236,11 @@ mod tests {
     fn at_rest_imu_reads_minus_g() {
         let mut m = SimpleQuad::default();
         let s = m.step(&ServoFrame::default()).unwrap();
-        assert!((s.accel_body_mps2[2] + G).abs() < 1e-9, "{:?}", s.accel_body_mps2);
+        assert!(
+            (s.accel_body_mps2[2] + G).abs() < 1e-9,
+            "{:?}",
+            s.accel_body_mps2
+        );
         assert_eq!(s.pos_ned_m, [0.0; 3]);
     }
 
@@ -240,7 +254,10 @@ mod tests {
             s = m.step(&f).unwrap();
         }
         assert!(s.pos_ned_m[2] < -1.0, "should climb: {:?}", s.pos_ned_m);
-        assert!(s.gyro_body_rps.iter().all(|w| w.abs() < 1e-9), "symmetric thrust: no rotation");
+        assert!(
+            s.gyro_body_rps.iter().all(|w| w.abs() < 1e-9),
+            "symmetric thrust: no rotation"
+        );
     }
 
     #[test]

@@ -1,6 +1,7 @@
-From 1bda3ab07ba09a7bae00f6b8b4cdc664b15c3025 Mon Sep 17 00:00:00 2001
-From: Claude <noreply@anthropic.com>
-Date: Fri, 27 Nov 2026 18:25:06 -0300
+From f742b76fc76ad46f142634da3f1d77450aee4399 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Andr=C3=A9=20Rossi=20Kuroswiski?=
+ <18732953+andrekuros@users.noreply.github.com>
+Date: Sat, 28 Nov 2026 00:03:34 -0300
 Subject: [PATCH 1/5] SITL: add Embed and EmbedSerial physics backends
 
 Embed (--model embed) hands the vehicle physics to a host through a small C

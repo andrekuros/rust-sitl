@@ -77,7 +77,11 @@ impl Decoder {
             }
             let mut sf = ServoFrame::default();
             unsafe {
-                std::ptr::copy_nonoverlapping(frame[6..].as_ptr(), &mut sf as *mut ServoFrame as *mut u8, want);
+                std::ptr::copy_nonoverlapping(
+                    frame[6..].as_ptr(),
+                    &mut sf as *mut ServoFrame as *mut u8,
+                    want,
+                );
             }
             return Some((frame[3], sf));
         }
@@ -94,7 +98,13 @@ pub struct HitlLink<S: Read + Write> {
 
 impl<S: Read + Write> HitlLink<S> {
     pub fn new(io: S) -> Self {
-        Self { io, dec: Decoder::default(), last_fw_us: None, frames: 0, max_substeps: 0 }
+        Self {
+            io,
+            dec: Decoder::default(),
+            last_fw_us: None,
+            frames: 0,
+            max_substeps: 0,
+        }
     }
 
     /// Serve until the stream closes. `model_dt` is the physics model's
@@ -106,7 +116,12 @@ impl<S: Read + Write> HitlLink<S> {
         mut on_state: impl FnMut(&VehicleState, &ServoFrame),
     ) -> io::Result<()> {
         physics
-            .init(Home { lat_deg: f64::NAN, lng_deg: f64::NAN, alt_m: f32::NAN, yaw_deg: 0.0 })
+            .init(Home {
+                lat_deg: f64::NAN,
+                lng_deg: f64::NAN,
+                alt_m: f32::NAN,
+                yaw_deg: 0.0,
+            })
             .map_err(io::Error::other)?;
         let mut buf = [0u8; 4096];
         loop {
@@ -124,7 +139,8 @@ impl<S: Read + Write> HitlLink<S> {
                 for _ in 0..n {
                     state = physics.step(&frame).map_err(io::Error::other)?;
                 }
-                self.io.write_all(&encode(TYPE_STATE, seq, as_bytes(&state)))?;
+                self.io
+                    .write_all(&encode(TYPE_STATE, seq, as_bytes(&state)))?;
                 self.io.flush()?;
                 self.frames += 1;
                 on_state(&state, &frame);
@@ -147,12 +163,18 @@ mod tests {
         // checked against `sizeof` in C on x86-64 and ARMv7/ARMv8 EABI
         // (same alignment rules for these types); see tests/abi_layout.rs
         assert_eq!(std::mem::size_of::<ServoFrame>(), 88);
-        assert_eq!(std::mem::size_of::<VehicleState>(), std::mem::size_of::<crate::ffi::ApVehicleState>());
+        assert_eq!(
+            std::mem::size_of::<VehicleState>(),
+            std::mem::size_of::<crate::ffi::ApVehicleState>()
+        );
     }
 
     #[test]
     fn decoder_round_trip_and_resync() {
-        let mut sf = ServoFrame { firmware_time_us: 42, ..Default::default() };
+        let mut sf = ServoFrame {
+            firmware_time_us: 42,
+            ..Default::default()
+        };
         sf.servos_pwm[2] = 1500;
         let f = encode(TYPE_SERVO, 9, as_bytes(&sf));
         let mut d = Decoder::default();
@@ -161,7 +183,10 @@ mod tests {
         assert!(d.next_frame().is_none());
         d.push(&f[7..]);
         let (seq, got) = d.next_frame().unwrap();
-        assert_eq!((seq, got.firmware_time_us, got.servos_pwm[2]), (9, 42, 1500));
+        assert_eq!(
+            (seq, got.firmware_time_us, got.servos_pwm[2]),
+            (9, 42, 1500)
+        );
         // corrupted CRC is dropped
         let mut bad = f.clone();
         let n = bad.len();

@@ -47,6 +47,9 @@ fn main() -> std::io::Result<()> {
             );
         }
     });
-    eprintln!("[px4_hover] {} frames, {} actuator messages: {:?}", link.frames, link.actuator_msgs, r);
+    eprintln!(
+        "[px4_hover] {} frames, {} actuator messages: {:?}",
+        link.frames, link.actuator_msgs, r
+    );
     r
 }

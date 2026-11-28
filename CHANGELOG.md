@@ -1,0 +1,33 @@
+# Changelog
+
+## 0.1.0 — 2026-11-28
+
+First version: the ArduPilot firmware in-process with Rust physics, and the same physics on five more targets.
+
+### Added
+
+**ArduPilot side**
+- C ABI `ap_embed.h` v2: servo/wind → state, plus RC input and height above ground.
+- ArduPilot `SITL::Embed` backend; firmware as a library via `make_embed_lib.sh`.
+- Patch series for ArduPilot (5 commits) with the `EmbedSerialPhysics` autotest, and a draft PR.
+
+**Physics models**
+- `Quad` model: 18650 pack (OCV, R, capacity), voltage-dependent thrust, ESC lag, ground effect, drag, indoor world with boxes; `SimpleQuad` reference model.
+
+**Links**
+- `JsonLink` for stock ArduPilot.
+- `Px4Link` for PX4 lockstep, with a dependency-free MAVLink v2 codec that's byte-identical to pymavlink.
+- HITL: `SITL::EmbedSerial` on the board, `HitlLink` / `hitl_bridge` on the PC; `CubeOrange-SimOnHW-Embed` board definition.
+
+**Tools**
+- Scenarios: RC timelines at sim time, giving bit-identical flights; `det_compare.py`.
+- System identification (`sysid.py`), `compare_traces.py`, and `--params` / `--box` on `scenario`.
+- Host-driven `Stepper`, `gym_server` and a Gymnasium environment.
+- Web UI with zero dependencies (HTTP + Server-Sent Events, bundled three.js).
+- Browser build: ArduCopter and the Rust physics in one WebAssembly module.
+
+### Known limits
+
+- One vehicle per process.
+- HITL not yet run on a physical board.
+- Indoor-quad parameters are estimates.

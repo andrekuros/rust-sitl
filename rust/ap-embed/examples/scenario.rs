@@ -69,7 +69,9 @@ fn main() {
     };
     let model = take("--model").unwrap_or_else(|| "sitl".into());
     let timeline = take("--timeline");
-    let end_s: f64 = take("--end").map(|s| s.parse().expect("--end")).unwrap_or(120.0);
+    let end_s: f64 = take("--end")
+        .map(|s| s.parse().expect("--end"))
+        .unwrap_or(120.0);
     let trace = take("--trace");
     let ui = take("--web").unwrap_or_else(|| "off".into());
     let params = take("--params");
@@ -77,9 +79,15 @@ fn main() {
     // 0.75 m table: --box 1,-0.5,-0.75,2,0.5,0
     let mut boxes = Vec::new();
     while let Some(b) = take("--box") {
-        let v: Vec<f64> = b.split(',').map(|x| x.trim().parse().expect("--box numbers")).collect();
+        let v: Vec<f64> = b
+            .split(',')
+            .map(|x| x.trim().parse().expect("--box numbers"))
+            .collect();
         assert_eq!(v.len(), 6, "--box needs n0,e0,d0,n1,e1,d1");
-        boxes.push(Box3 { min: [v[0], v[1], v[2]], max: [v[3], v[4], v[5]] });
+        boxes.push(Box3 {
+            min: [v[0], v[1], v[2]],
+            max: [v[3], v[4], v[5]],
+        });
     }
     args.retain(|a| a != "--");
 
@@ -100,7 +108,8 @@ fn main() {
         quad = quad.with_world(World { boxes });
     }
     if let Some(p) = &params {
-        quad.apply_params(&std::fs::read_to_string(p).expect("read --params")).expect("--params");
+        quad.apply_params(&std::fs::read_to_string(p).expect("read --params"))
+            .expect("--params");
         eprintln!("[scenario] applied fitted params from {p}");
     }
     let shared = web::Shared::default();

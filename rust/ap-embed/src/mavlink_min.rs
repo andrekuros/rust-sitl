@@ -96,7 +96,11 @@ impl Parser {
                 return None;
             }
             let (sysid, compid, msgid) = if v2 {
-                (self.buf[5], self.buf[6], u32::from_le_bytes([self.buf[7], self.buf[8], self.buf[9], 0]))
+                (
+                    self.buf[5],
+                    self.buf[6],
+                    u32::from_le_bytes([self.buf[7], self.buf[8], self.buf[9], 0]),
+                )
             } else {
                 (self.buf[3], self.buf[4], self.buf[5] as u32)
             };
@@ -111,7 +115,12 @@ impl Parser {
             }
             let mut payload = frame[hdr..hdr + len].to_vec();
             payload.resize(full_len.max(len), 0);
-            return Some(Frame { msgid, sysid, compid, payload });
+            return Some(Frame {
+                msgid,
+                sysid,
+                compid,
+                payload,
+            });
         }
     }
 }
@@ -138,7 +147,12 @@ impl HilSensor {
         for v in self.acc.iter().chain(&self.gyro).chain(&self.mag) {
             p.extend(v.to_le_bytes());
         }
-        for v in [self.abs_pressure, self.diff_pressure, self.pressure_alt, self.temperature] {
+        for v in [
+            self.abs_pressure,
+            self.diff_pressure,
+            self.pressure_alt,
+            self.temperature,
+        ] {
             p.extend(v.to_le_bytes());
         }
         p.extend(self.fields_updated.to_le_bytes());
@@ -242,7 +256,12 @@ impl HilActuatorControls {
             let o = 16 + 4 * i;
             *c = f32::from_le_bytes(p[o..o + 4].try_into().unwrap());
         }
-        Self { time_usec: u64_at(0), flags: u64_at(8), controls, mode: p[80] }
+        Self {
+            time_usec: u64_at(0),
+            flags: u64_at(8),
+            controls,
+            mode: p[80],
+        }
     }
     /// For tests and the fake autopilot.
     pub fn payload(&self) -> Vec<u8> {
@@ -276,7 +295,12 @@ mod tests {
 
     #[test]
     fn truncation_and_padding_round_trip() {
-        let a = HilActuatorControls { time_usec: 123, flags: 1, controls: [0.0; 16], mode: 0 };
+        let a = HilActuatorControls {
+            time_usec: 123,
+            flags: 1,
+            controls: [0.0; 16],
+            mode: 0,
+        };
         let f = encode(7, 1, 1, MSG_HIL_ACTUATOR_CONTROLS, &a.payload());
         assert!(f.len() < 12 + 81, "zeros truncated");
         let mut p = Parser::default();

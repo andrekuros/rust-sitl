@@ -31,7 +31,12 @@ impl Default for Px4Home {
     fn default() -> Self {
         let h = 0.21523_f64;
         let decl = 3.3_f64.to_radians();
-        Self { lat_deg: 47.397742, lon_deg: 8.545594, alt_m: 488.0, mag_ned_gauss: [h * decl.cos(), h * decl.sin(), 0.42741] }
+        Self {
+            lat_deg: 47.397742,
+            lon_deg: 8.545594,
+            alt_m: 488.0,
+            mag_ned_gauss: [h * decl.cos(), h * decl.sin(), 0.42741],
+        }
     }
 }
 
@@ -48,7 +53,14 @@ pub struct Noise {
 
 impl Default for Noise {
     fn default() -> Self {
-        Self { accel: 0.02, gyro: 0.002, mag: 0.0005, baro_hpa: 0.005, gps_pos_m: 0.05, gps_vel_mps: 0.02 }
+        Self {
+            accel: 0.02,
+            gyro: 0.002,
+            mag: 0.0005,
+            baro_hpa: 0.005,
+            gps_pos_m: 0.05,
+            gps_vel_mps: 0.02,
+        }
     }
 }
 
@@ -81,9 +93,15 @@ fn rot_t(q: &[f64; 4], v: [f64; 3]) -> [f64; 3] {
     let [w, x, y, z] = *q;
     let (x, y, z) = (-x, -y, -z);
     [
-        (1.0 - 2.0 * (y * y + z * z)) * v[0] + 2.0 * (x * y - w * z) * v[1] + 2.0 * (x * z + w * y) * v[2],
-        2.0 * (x * y + w * z) * v[0] + (1.0 - 2.0 * (x * x + z * z)) * v[1] + 2.0 * (y * z - w * x) * v[2],
-        2.0 * (x * z - w * y) * v[0] + 2.0 * (y * z + w * x) * v[1] + (1.0 - 2.0 * (x * x + y * y)) * v[2],
+        (1.0 - 2.0 * (y * y + z * z)) * v[0]
+            + 2.0 * (x * y - w * z) * v[1]
+            + 2.0 * (x * z + w * y) * v[2],
+        2.0 * (x * y + w * z) * v[0]
+            + (1.0 - 2.0 * (x * x + z * z)) * v[1]
+            + 2.0 * (y * z - w * x) * v[2],
+        2.0 * (x * z - w * y) * v[0]
+            + 2.0 * (y * z + w * x) * v[1]
+            + (1.0 - 2.0 * (x * x + y * y)) * v[2],
     ]
 }
 
@@ -125,7 +143,8 @@ impl SensorModel {
 
     pub fn latlon(&self, n: f64, e: f64) -> (f64, f64) {
         let lat = self.home.lat_deg + (n / R_EARTH).to_degrees();
-        let lon = self.home.lon_deg + (e / (R_EARTH * self.home.lat_deg.to_radians().cos())).to_degrees();
+        let lon =
+            self.home.lon_deg + (e / (R_EARTH * self.home.lat_deg.to_radians().cos())).to_degrees();
         (lat, lon)
     }
 
@@ -137,7 +156,11 @@ impl SensorModel {
         let v = [0, 1, 2].map(|i| s.vel_ned_mps[i] + n.gps_vel_mps * self.rng.gauss());
         let (lat, lon) = self.latlon(pn, pe);
         let gs = (v[0] * v[0] + v[1] * v[1]).sqrt();
-        let cog = if gs > 0.1 { (v[1].atan2(v[0]).to_degrees().rem_euclid(360.0) * 100.0) as u16 } else { 0 };
+        let cog = if gs > 0.1 {
+            (v[1].atan2(v[0]).to_degrees().rem_euclid(360.0) * 100.0) as u16
+        } else {
+            0
+        };
         HilGps {
             time_usec,
             lat: (lat * 1e7).round() as i32,
@@ -181,7 +204,11 @@ impl SensorModel {
 pub fn controls_to_servo_frame(c: &[f32; 16], motors: usize) -> ServoFrame {
     let mut f = ServoFrame::default();
     for (pwm, &ci) in f.servos_pwm.iter_mut().zip(c.iter()).take(motors.min(16)) {
-        let v = if ci.is_finite() { ci.clamp(0.0, 1.0) } else { 0.0 };
+        let v = if ci.is_finite() {
+            ci.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         *pwm = 1000 + (v * 1000.0).round() as u16;
     }
     f
@@ -211,7 +238,11 @@ impl Px4Link {
             stream,
             parser: Parser::default(),
             seq: 0,
-            sensors: SensorModel { home: Px4Home::default(), noise: Noise::default(), rng: Rng::new(seed) },
+            sensors: SensorModel {
+                home: Px4Home::default(),
+                noise: Noise::default(),
+                rng: Rng::new(seed),
+            },
             motors: 4,
             last_controls: [0.0; 16],
             got_first_controls: false,
@@ -230,7 +261,11 @@ impl Px4Link {
     /// its first one, whatever is already buffered).
     fn receive_controls(&mut self) -> io::Result<()> {
         let blocking = self.got_first_controls;
-        self.stream.set_read_timeout(Some(if blocking { Duration::from_secs(5) } else { Duration::from_millis(1) }))?;
+        self.stream.set_read_timeout(Some(if blocking {
+            Duration::from_secs(5)
+        } else {
+            Duration::from_millis(1)
+        }))?;
         let mut buf = [0u8; 4096];
         loop {
             while let Some(fr) = self.parser.next_frame() {
@@ -242,11 +277,24 @@ impl Px4Link {
                 }
             }
             match self.stream.read(&mut buf) {
-                Ok(0) => return Err(io::Error::new(io::ErrorKind::ConnectionAborted, "PX4 disconnected")),
+                Ok(0) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::ConnectionAborted,
+                        "PX4 disconnected",
+                    ))
+                }
                 Ok(n) => self.parser.push(&buf[..n]),
-                Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                    ) =>
+                {
                     if blocking {
-                        return Err(io::Error::new(io::ErrorKind::TimedOut, "PX4 stopped answering (lockstep stall)"));
+                        return Err(io::Error::new(
+                            io::ErrorKind::TimedOut,
+                            "PX4 stopped answering (lockstep stall)",
+                        ));
                     }
                     return Ok(());
                 }
@@ -266,7 +314,12 @@ impl Px4Link {
     ) -> io::Result<()> {
         let h = self.sensors.home;
         physics
-            .init(Home { lat_deg: h.lat_deg, lng_deg: h.lon_deg, alt_m: h.alt_m as f32, yaw_deg: 0.0 })
+            .init(Home {
+                lat_deg: h.lat_deg,
+                lng_deg: h.lon_deg,
+                alt_m: h.alt_m as f32,
+                yaw_deg: 0.0,
+            })
             .map_err(io::Error::other)?;
         let mut frame = ServoFrame::default();
         let mut state = physics.step(&frame).map_err(io::Error::other)?;
@@ -317,8 +370,23 @@ mod tests {
 
     #[test]
     fn level_vehicle_sees_earth_field_and_minus_g() {
-        let mut sm = SensorModel { home: Px4Home::default(), noise: Noise { accel: 0.0, gyro: 0.0, mag: 0.0, baro_hpa: 0.0, gps_pos_m: 0.0, gps_vel_mps: 0.0 }, rng: Rng::new(1) };
-        let s = VehicleState { quat_wxyz: [1.0, 0.0, 0.0, 0.0], accel_body_mps2: [0.0, 0.0, -9.80665], ..Default::default() };
+        let mut sm = SensorModel {
+            home: Px4Home::default(),
+            noise: Noise {
+                accel: 0.0,
+                gyro: 0.0,
+                mag: 0.0,
+                baro_hpa: 0.0,
+                gps_pos_m: 0.0,
+                gps_vel_mps: 0.0,
+            },
+            rng: Rng::new(1),
+        };
+        let s = VehicleState {
+            quat_wxyz: [1.0, 0.0, 0.0, 0.0],
+            accel_body_mps2: [0.0, 0.0, -9.80665],
+            ..Default::default()
+        };
         let h = sm.hil_sensor(4000, &s);
         assert!((h.mag[0] as f64 - sm.home.mag_ned_gauss[0]).abs() < 1e-6);
         assert!((h.mag[2] as f64 - 0.42741).abs() < 1e-6);
@@ -326,15 +394,34 @@ mod tests {
         assert!((h.pressure_alt - 488.0).abs() < 1e-3);
         // yawed 90 deg right: north field now appears on body -y
         let c = std::f64::consts::FRAC_PI_4;
-        let s2 = VehicleState { quat_wxyz: [c.cos(), 0.0, 0.0, c.sin()], ..s };
+        let s2 = VehicleState {
+            quat_wxyz: [c.cos(), 0.0, 0.0, c.sin()],
+            ..s
+        };
         let h2 = sm.hil_sensor(4000, &s2);
-        assert!((h2.mag[1] as f64 + sm.home.mag_ned_gauss[0]).abs() < 1e-4, "{:?}", h2.mag);
+        assert!(
+            (h2.mag[1] as f64 + sm.home.mag_ned_gauss[0]).abs() < 1e-4,
+            "{:?}",
+            h2.mag
+        );
     }
 
     #[test]
     fn gps_position_round_trip() {
-        let mut sm = SensorModel { home: Px4Home::default(), noise: Noise { gps_pos_m: 0.0, gps_vel_mps: 0.0, ..Noise::default() }, rng: Rng::new(1) };
-        let s = VehicleState { pos_ned_m: [100.0, -50.0, -10.0], vel_ned_mps: [0.0, 3.0, 0.0], ..Default::default() };
+        let mut sm = SensorModel {
+            home: Px4Home::default(),
+            noise: Noise {
+                gps_pos_m: 0.0,
+                gps_vel_mps: 0.0,
+                ..Noise::default()
+            },
+            rng: Rng::new(1),
+        };
+        let s = VehicleState {
+            pos_ned_m: [100.0, -50.0, -10.0],
+            vel_ned_mps: [0.0, 3.0, 0.0],
+            ..Default::default()
+        };
         let g = sm.hil_gps(0, &s);
         let dn = (g.lat as f64 * 1e-7 - sm.home.lat_deg).to_radians() * R_EARTH;
         assert!((dn - 100.0).abs() < 0.02, "{dn}");
@@ -354,7 +441,10 @@ mod tests {
     fn rng_is_deterministic_and_unit_variance() {
         let (mut a, mut b) = (Rng::new(42), Rng::new(42));
         let xs: Vec<f64> = (0..20000).map(|_| a.gauss()).collect();
-        assert!(xs.iter().zip((0..20000).map(|_| b.gauss())).all(|(x, y)| *x == y));
+        assert!(xs
+            .iter()
+            .zip((0..20000).map(|_| b.gauss()))
+            .all(|(x, y)| *x == y));
         let m = xs.iter().sum::<f64>() / xs.len() as f64;
         let v = xs.iter().map(|x| (x - m) * (x - m)).sum::<f64>() / xs.len() as f64;
         assert!(m.abs() < 0.03 && (v - 1.0).abs() < 0.05, "mean {m} var {v}");
