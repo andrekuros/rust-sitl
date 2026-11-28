@@ -48,6 +48,8 @@ target/release/examples/hover \
 
 ## Documentation
 
+**Documentation site, with tutorials, downloads and a live in-browser simulator: <https://andrekuros.github.io/rust-sitl/>** (rebuilt on every push to `main`; source in `docs/`).
+
 | Guide | What's in it |
 |---|---|
 | [Getting started](docs/getting-started.md) | prerequisites, builds, first flight, the web UI |

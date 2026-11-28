@@ -24,11 +24,12 @@ Load `params/scenario.parm` so the channels mean what the timeline expects:
 | `FRAME_TYPE` | 1 | X frame (the Rust models are X) |
 | `FLTMODE_CH` | 5 | mode on channel 5 |
 | `FLTMODE1` | 2 | ALT_HOLD at PWM ≤ 1230 |
+| `FLTMODE2` | 5 | LOITER at PWM 1231–1360 (GPS position hold) |
 | `FLTMODE6` | 9 | LAND at PWM ≥ 1750 |
 | `RC7_OPTION` | 153 | arm/disarm switch |
 | `LOG_DISARMED` | 1 | log from boot (for comparison) |
 
-`params/indoor_flow.parm` adds `FLTMODE2 = 5` (LOITER at 1231–1360).
+`params/indoor_flow.parm` sets the same LOITER slot for flow-based flight.
 
 ## Running
 
@@ -44,7 +45,7 @@ scenario [--model sitl|indoor] [--timeline hop|sysid|flow|file.txt] [--end 120]
 
 ```bash
 for r in a b; do mkdir -p $r && (cd $r && scenario --timeline hop --end 115 --trace truth.csv -- \
-    --defaults $D,$P/scenario.parm --speedup 1000); done
+    --defaults $D,$P/scenario.parm --serial0 udpclient:127.0.0.1:14550 --speedup 1000); done
 cmp a/truth.csv b/truth.csv                                    # byte-identical
 python3 scripts/det_compare.py a/logs/00000001.BIN b/logs/00000001.BIN --until 112
 ```

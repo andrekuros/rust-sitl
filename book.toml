@@ -1,0 +1,22 @@
+[book]
+title = "rust-sitl — real ArduPilot firmware, Rust physics"
+authors = ["André Rossi Kuroswiski"]
+language = "en"
+src = "docs"
+
+[build]
+build-dir = "site"
+create-missing = false
+
+[output.html]
+site-url = "/rust-sitl/"
+git-repository-url = "https://github.com/andrekuros/rust-sitl"
+edit-url-template = "https://github.com/andrekuros/rust-sitl/edit/main/{path}"
+default-theme = "light"
+preferred-dark-theme = "navy"
+
+[output.html.search]
+limit-results = 20
+
+[output.html.print]
+enable = true

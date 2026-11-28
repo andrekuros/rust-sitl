@@ -49,7 +49,13 @@ class ApEmbedClient:
         self.p = subprocess.Popen([server, "--model", model] + backend + ["--"] + list(sitl_args),
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   stderr=subprocess.DEVNULL, cwd=cwd, text=True, bufsize=1)
-        hello = json.loads(self.p.stdout.readline())
+        first = self.p.stdout.readline()
+        if not first.strip():
+            raise RuntimeError(
+                f"{server} exited before it was ready. Without sitl_exe= it needs the firmware linked in "
+                "(cargo build --release --features link --examples, Linux/macOS); otherwise pass sitl_exe= "
+                "(the ArduCopter SITL binary) to use the JSON backend.")
+        hello = json.loads(first)
         assert hello.get("ready"), hello
         self.dt = hello["dt"]
 

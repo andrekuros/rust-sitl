@@ -89,7 +89,7 @@ pub struct Box3 {
 
 #[derive(Clone, Debug, Default)]
 pub struct World {
-    /// floor at D = 0; boxes stand on it (their max[2] is usually 0)
+    /// floor at D = 0; boxes stand on it (their `max[2]` is usually 0)
     pub boxes: Vec<Box3>,
 }
 
@@ -201,6 +201,10 @@ pub struct Quad {
     pub p: QuadParams,
     pub battery: Battery,
     pub world: World,
+    /// External force on the airframe, NED newtons (wind gusts, a tether,
+    /// a payload, contact...). It's an aerodynamic/contact force, so the
+    /// accelerometer feels it. Set it between steps; see examples/gust.rs.
+    pub ext_force_ned: [f64; 3],
     t: f64,
     pos: [f64; 3],
     vel: [f64; 3],
@@ -242,6 +246,7 @@ impl Quad {
             vel: [0.0; 3],
             q: [1.0, 0.0, 0.0, 0.0],
             w: [0.0; 3],
+            ext_force_ned: [0.0; 3],
             rotor: [0.0; 4],
             last_v: v0,
             last_i: 0.0,
@@ -297,6 +302,11 @@ impl Quad {
         self.pos = pos_ned;
         self
     }
+    /// Simulated time of the last step, seconds.
+    pub fn time(&self) -> f64 {
+        self.t
+    }
+
     pub fn battery_state(&self) -> (f64, f64, f64) {
         (self.last_v, self.last_i, self.battery.soc)
     }
@@ -393,7 +403,12 @@ impl Physics for Quad {
             f_body[2] / p.mass_kg,
         ];
         let f_e = rot(&self.q, sf_kin);
-        let mut acc = [f_e[0], f_e[1], f_e[2] + G];
+        let m = p.mass_kg;
+        let mut acc = [
+            f_e[0] + self.ext_force_ned[0] / m,
+            f_e[1] + self.ext_force_ned[1] / m,
+            f_e[2] + self.ext_force_ned[2] / m + G,
+        ];
 
         // contact with the surface below (floor or box top)
         let on_surface = self.pos[2] >= surface - 1e-6;
@@ -486,6 +501,24 @@ mod tests {
         assert!((q.battery.resistance() - 0.05).abs() < 1e-12);
         assert_eq!(q.p.thrust_expo, 0.5);
         assert!(q.apply_params("thrust_exp = 1").is_err());
+    }
+
+    #[test]
+    fn external_force_moves_and_is_felt() {
+        // hovering-ish quad pushed east with 3 N: accelerates east, and the
+        // IMU's specific force shows the push (it's not gravity)
+        let mut q = Quad::sitl_default().at([0.0, 0.0, -5.0]);
+        q.ext_force_ned = [0.0, 3.0, 0.0];
+        let mut s = VehicleState::default();
+        for _ in 0..600 {
+            s = q.step(&pwm(1500)).unwrap();
+        }
+        assert!(s.vel_ned_mps[1] > 0.3, "{:?}", s.vel_ned_mps);
+        assert!(
+            s.accel_body_mps2[1] > 0.5,
+            "felt by the IMU: {:?}",
+            s.accel_body_mps2
+        );
     }
 
     #[test]

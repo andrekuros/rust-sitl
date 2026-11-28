@@ -2,7 +2,7 @@
 //!
 //! Two ways to drive it:
 //!
-//! * [`run_firmware`] — *callback mode*. The firmware runs on the calling
+//! * `run_firmware` — *callback mode*. The firmware runs on the calling
 //!   thread and calls your [`Physics::step`] synchronously each frame. Fastest
 //!   path: no threads, no copies beyond the two structs.
 //! * [`Stepper`] — *host-driven mode*. The firmware runs on its own thread

@@ -3,6 +3,16 @@
 ## Unreleased
 
 ### Added
+- **Documentation site** (mdBook, `.github/workflows/site.yml`): deployed to GitHub Pages on every push to `main`. It includes:
+  - eight tutorials whose example code is pulled from tested files;
+  - Rust API docs;
+  - the latest Windows and browser packages;
+  - the live browser simulator (cross-origin isolation through `coi-serviceworker`).
+
+  Pushes to `main` that touch packaged files now also rebuild the packages.
+- `examples/gust.rs`: wind-gust disturbance rejection in LOITER, using the new `Quad::ext_force_ned` and `Quad::time()`.
+- `python/examples/tune_hover_cem.py`: cross-entropy-method tuning of a hover controller against the real firmware.
+- `params/scenario.parm`: `FLTMODE2 5` (LOITER on mode PWM 1231–1360).
 - **Windows support without WSL:**
   - a release zip with ArduCopter SITL built for Windows (Cygwin, with the patch series), the Rust tools as `.exe`s, the browser build, and one-click launchers;
   - built and flight-tested on Windows by `.github/workflows/release.yml`.

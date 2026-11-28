@@ -83,7 +83,7 @@ You can also connect QGroundControl or Mission Planner to UDP 14550 instead of r
 
 ```bash
 target/release/examples/scenario --timeline hop --end 115 --trace truth.csv -- \
-    --defaults $D,$P/scenario.parm --speedup 1000
+    --defaults $D,$P/scenario.parm --serial0 udpclient:127.0.0.1:14550 --speedup 1000
 python3 /path/to/rust-sitl/scripts/trace_summary.py truth.csv
 ```
 

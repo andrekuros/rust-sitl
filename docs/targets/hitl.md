@@ -45,7 +45,7 @@ In SITL, a host that stops answering for 5 s triggers a panic, rather than leavi
 ## Testing without hardware
 
 ```bash
-arducopter --model embed-serial:5 --serial5 tcp:5765 --defaults $D,$P/scenario.parm --speedup 1000 &
+arducopter --model embed-serial:5 --serial5 tcp:5765 --defaults $D,$P/scenario.parm --serial0 udpclient:127.0.0.1:14550 --speedup 1000 &
 hitl_bridge --tcp 127.0.0.1:5765 --timeline hop --trace truth.csv
 ```
 

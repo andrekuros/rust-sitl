@@ -3,6 +3,7 @@
 FRAME_TYPE   1     # X — the Rust models are X-frame quads (copter.parm defaults to PLUS)
 FLTMODE_CH   5
 FLTMODE1     2     # ALT_HOLD   (pwm <= 1230)
+FLTMODE2     5     # LOITER     (pwm 1231-1360)
 FLTMODE6     9     # LAND       (pwm >= 1750)
 RC7_OPTION   153   # arm/disarm switch
 LOG_DISARMED 1

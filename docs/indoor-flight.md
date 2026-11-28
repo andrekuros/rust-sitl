@@ -27,7 +27,7 @@ SITL computes the flow and rangefinder readings from the Rust state, using the h
 
 ```bash
 scenario --model indoor --timeline flow --trace truth.csv -- \
-  --defaults $D,$P/scenario.parm,$P/indoor_18650.parm,$P/indoor_flow.parm --speedup 1000
+  --defaults $D,$P/scenario.parm,$P/indoor_18650.parm,$P/indoor_flow.parm --serial0 udpclient:127.0.0.1:14550 --speedup 1000
 ```
 
 The `flow` timeline takes off in ALT_HOLD to about 2 m, switches to LOITER, nudges right and forward, then lets go. Results:

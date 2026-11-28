@@ -8,7 +8,7 @@ The firmware is linked into the Rust program. See [Getting started](../getting-s
 
 ```bash
 hover    --defaults $D,$P/quad_x.parm --serial0 udpclient:127.0.0.1:14550 [--speedup N] [--web addr|off]
-scenario --timeline hop ... -- --defaults $D,$P/scenario.parm --speedup 1000
+scenario --timeline hop ... -- --defaults $D,$P/scenario.parm --serial0 udpclient:127.0.0.1:14550 --speedup 1000
 ```
 
 In Rust:

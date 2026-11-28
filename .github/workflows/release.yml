@@ -2,11 +2,27 @@ name: Release packages
 
 # Builds the Windows package (patched ArduCopter SITL via Cygwin + Rust tools)
 # and the browser build, flight-tests the Windows package on Windows, and on a
-# version tag attaches both zips to a GitHub release.
+# version tag attaches both zips to a GitHub release. Pushes to main that touch
+# anything shipped in a package rebuild it; the docs site then publishes the
+# new zips and the browser simulator (site.yml listens for this workflow).
 on:
   workflow_dispatch:
   push:
     tags: ['v*']
+    branches: [main]
+    paths:
+      - 'ardupilot/patches/**'
+      - 'rust/**'
+      - 'web-wasm/**'
+      - 'windows/**'
+      - 'params/**'
+      - 'python/**'
+      - 'scripts/**'
+      - '.github/workflows/release.yml'
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   ARDUPILOT_REF: caa5f0d2725b1f1ccffce2c209bc8199f9502a62   # base of ardupilot/patches
@@ -73,7 +89,7 @@ jobs:
         run: |
           cargo build --release --examples
           mkdir -p ../../out/bin
-          for e in json_hover gym_server hitl_bridge px4_hover serve_web; do
+          for e in json_hover gym_server hitl_bridge px4_hover serve_web gust; do
             cp target/release/examples/$e.exe ../../out/bin/
           done
       - uses: actions/upload-artifact@v4
@@ -141,6 +157,8 @@ jobs:
           cp params/*.parm $P/params/
           cp python/*.py scripts/sysid.py scripts/compare_traces.py scripts/check_flight_log.py \
              scripts/trace_summary.py scripts/det_compare.py scripts/flight_test.py $P/python/
+          cp -r python/examples $P/python/
+          find $P/python -name __pycache__ -prune -exec rm -rf {} +
           cp windows/*.bat windows/README-Windows.txt LICENSE $P/
           (cd pkg && zip -qr ../rust-sitl-windows-x64.zip rust-sitl-windows)
       - name: Browser package
@@ -150,10 +168,22 @@ jobs:
           cp -r dl/web-wasm/web-wasm/* $B/
           cp scripts/serve_wasm.py LICENSE $B/
           (cd pkg && zip -qr ../rust-sitl-browser.zip rust-sitl-browser)
+      - name: Build info
+        run: |
+          {
+            echo "rust-sitl packages"
+            echo "commit:    ${GITHUB_SHA}"
+            echo "ref:       ${GITHUB_REF_NAME}"
+            echo "built:     $(date -u +%Y-%m-%dT%H:%MZ)"
+            echo "ArduPilot: ${ARDUPILOT_REF} + ardupilot/patches"
+            echo "run:       ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          } > BUILD.txt
       - uses: actions/upload-artifact@v4
         with:
           name: packages
-          path: "*.zip"
+          path: |
+            *.zip
+            BUILD.txt
 
   smoke-test-windows:
     name: Fly the Windows package on Windows

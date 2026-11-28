@@ -1,0 +1,63 @@
+name: Docs site
+
+# Publishes https://andrekuros.github.io/rust-sitl/ :
+#   docs/ (mdBook) + Rust API docs + the latest Windows/browser packages + the live
+#   browser simulator. Runs on every push to main, and again whenever the
+#   "Release packages" workflow finishes on main, so downloads stay current.
+on:
+  push:
+    branches: [main]
+  workflow_run:
+    workflows: ["Release packages"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read        # to fetch the package artifacts from the release workflow
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust/ap-embed
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: mdbook@0.5.4
+      - name: Latest packages built on main
+        uses: dawidd6/action-download-artifact@v6
+        continue-on-error: true
+        with:
+          workflow: release.yml
+          branch: main
+          workflow_conclusion: success
+          name: packages
+          path: packages
+          if_no_artifact_found: warn
+      - name: Build the site
+        run: scripts/build_site.sh packages
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

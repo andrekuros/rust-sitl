@@ -56,6 +56,10 @@ scenario --box n0,e0,d0,n1,e1,d1 ...      # NED metres from home; repeatable
 # a 0.75 m table 2-4 m north:  --box 2,4,-0.75,4,5.6,0
 ```
 
+### External forces
+
+`Quad::ext_force_ned` is a force in newtons (north, east, down) added to the equations of motion at every step, so the accelerometers feel it and the EKF and controllers must reject it. Set it from a wrapper `Physics` before calling `Quad::step`. `Quad::time()` gives the simulated time. `examples/gust.rs` uses this for a 1-cosine wind gust ([Tutorial 3](tutorials/03-wind-gust.md)).
+
 ## `SimpleQuad` (`src/models.rs`)
 
 A minimal rigid body with motor lag and constant battery voltage. It exists to pin down frames, units and the specific-force convention, and it's the model used by the quickstart `hover` example.

@@ -5,3 +5,5 @@ logs/
 terrain/
 rust/ap-embed-wasm/target/
 dist/
+__pycache__/
+site/

@@ -16,10 +16,12 @@ Contents
                patches) and the cyg*.dll files it needs. GPLv3, source:
                https://github.com/ArduPilot/ardupilot + ardupilot/patches in the repo
   bin\         json_hover.exe (physics + 3D view), gym_server.exe (RL), hitl_bridge.exe,
-               px4_hover.exe (PX4 physics; PX4 itself needs Linux/WSL), serve_web.exe
+               px4_hover.exe (PX4 physics; PX4 itself needs Linux/WSL), serve_web.exe,
+               gust.exe (wind-gust disturbance experiment, tutorial 3)
   params\      ArduPilot parameter files (X frame, scenarios, indoor 18650 quad, optical flow)
   web-wasm\    the browser build
-  python\      Gymnasium environment and tools (sysid.py, compare_traces.py, ...)
+  python\      Gymnasium environment, tools (sysid.py, compare_traces.py, ...) and
+               examples\tune_hover_cem.py (tutorial 6)
 
 Windows Firewall may ask about network access the first time: everything talks over
 127.0.0.1 (this computer only), so "private networks" is enough.
@@ -28,4 +30,4 @@ On Windows, firmware and physics run as two programs talking over UDP (about 50x
 time when run flat out). The fastest in-process mode is Linux/macOS only; the browser
 build runs everywhere.
 
-Documentation: https://github.com/andrekuros/rust-sitl/tree/main/docs
+Documentation and tutorials: https://andrekuros.github.io/rust-sitl/
