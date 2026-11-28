@@ -19,3 +19,7 @@ required-features = ["link"]
 [[example]]
 name = "scenario"
 required-features = ["link"]
+
+[[example]]
+name = "gym_server"
+required-features = ["link"]
