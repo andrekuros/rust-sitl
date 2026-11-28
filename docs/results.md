@@ -11,6 +11,7 @@ All runs were on a 2-core cloud VM (2026-11-27/28), with ArduPilot master `caa5f
 | 5 | **HITL transport:** 777,402 frames over a TCP serial stream, lockstep; ArduPilot autotest `EmbedSerialPhysics` PASSED; `OpticalFlow` and `MAV_CMD_NAV_RETURN_TO_LAUNCH` regression PASSED | `hitl_bridge --tcp`, `autotest.py test.Copter.EmbedSerialPhysics` |
 | 6 | **Hardware build:** CubeOrange-SimOnHW-Embed, 1.48 MB flash, `EmbedSerial` symbols present | `./waf configure --board CubeOrange-SimOnHW-Embed` |
 | 7 | **Gymnasium:** agent holds 3.000 ± 0.003 m; replay identical (max diff 0.0) | `python/demo_gym.py` |
+| 8 | **Windows, no WSL** (GitHub `windows-latest`, release workflow): patched ArduCopter built with Cygwin in 18 min. On the packaged zip: scripted flight over JSON with frame QUAD/X, armed, peak 6.55 m, landed and disarmed; Gymnasium holds 3.004 ± 0.003 m, replay identical; `serve_web.exe` serves the 3.2 MB wasm with COOP/COEP | `.github/workflows/release.yml` (*Fly the Windows package on Windows*) |
 
 ## Throughput
 
