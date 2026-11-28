@@ -53,7 +53,7 @@ EmbedSerial::EmbedSerial(const char *frame_str) :
     vt.init = nullptr;
     vt.step = serial_step;
     vt.on_exit = nullptr;
-    ap_embed_register(&vt);
+    ap_embed_set_transport(&vt);
 }
 
 void EmbedSerial::send_frame(uint8_t type, const void *payload, uint16_t len)
@@ -148,6 +148,7 @@ int EmbedSerial::exchange(const ap_servo_frame_t &in, ap_vehicle_state_t &out)
         if (poll_reply(out)) {
             last_state = out;
             have_state = true;
+            consecutive_timeouts = 0;
             return 0;
         }
         usleep(20);
@@ -172,6 +173,13 @@ int EmbedSerial::exchange(const ap_servo_frame_t &in, ap_vehicle_state_t &out)
     // no answer: hold the last state (advancing its clock) so the firmware
     // keeps running; the counter is visible for diagnostics
     timeouts++;
+#if CONFIG_HAL_BOARD == HAL_BOARD_SITL
+    // in SITL a vanished host would otherwise leave the firmware crawling
+    // at one frame per timeout: fail loudly instead
+    if (++consecutive_timeouts > 25) {
+        AP_HAL::panic("embed-serial: physics host on SERIAL%u stopped answering", port);
+    }
+#endif
     if (!have_state) {
         return -1;
     }

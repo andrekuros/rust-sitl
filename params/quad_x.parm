@@ -1,0 +1,3 @@
+# The Rust models are X-frame quads; ArduPilot's copter.parm defaults to PLUS.
+FRAME_CLASS 1
+FRAME_TYPE  1

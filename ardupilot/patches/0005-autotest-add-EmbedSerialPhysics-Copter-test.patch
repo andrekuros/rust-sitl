@@ -1,0 +1,73 @@
+From 2f91d10721b6c0ae014d1428bf0917728259051a Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 27 Nov 2026 18:25:06 -0300
+Subject: [PATCH 5/5] autotest: add EmbedSerialPhysics Copter test
+
+Flies takeoff, hover and RTL with the physics supplied over a serial port by
+libraries/SITL/examples/Embed/embed_serial_host.py.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_013nAee5nLzz86Wc1zZr9J96
+---
+ Tools/autotest/arducopter.py | 31 +++++++++++++++++++++++++++++++
+ 1 file changed, 31 insertions(+)
+
+diff --git a/Tools/autotest/arducopter.py b/Tools/autotest/arducopter.py
+index 8d8313c..2fefca0 100644
+--- a/Tools/autotest/arducopter.py
++++ b/Tools/autotest/arducopter.py
+@@ -14,6 +14,7 @@ import shutil
+ import socket
+ import struct
+ import subprocess
++import sys
+ import tempfile
+ import time
+ import tty
+@@ -13688,6 +13689,35 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
+                 "Notch-per-motor peak was higher than single-notch peak %fdB > %fdB" %
+                 (esc_peakdb2, esc_peakdb1))
+ 
++    def EmbedSerialPhysics(self):
++        '''Fly with the vehicle physics supplied by an external host over a serial port (SIM_EmbedSerial)'''
++        host = util.reltopdir("libraries/SITL/examples/Embed/embed_serial_host.py")
++        proc = subprocess.Popen([sys.executable, host, "--tcp", "127.0.0.1:5765"],
++                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
++        try:
++            self.customise_SITL_commandline(
++                ["--serial5=tcp:5765"],
++                model="embed-serial:5",
++                defaults_filepath=self.model_defaults_filepath("quad"),  # no vehicleinfo entry for embed-serial
++            )
++            # the example host models a quad-X; the host reconnects after the reboot
++            self.set_parameters({"FRAME_CLASS": 1, "FRAME_TYPE": 1})
++            self.reboot_sitl()
++            self.change_mode("LOITER")
++            self.wait_ready_to_arm()
++            self.arm_vehicle()
++            self.set_rc(3, 1700)
++            self.wait_altitude(9, 11, relative=True, timeout=60)
++            self.set_rc(3, 1500)
++            self.delay_sim_time(10, reason="hover on externally supplied physics")
++            self.wait_altitude(8, 12, relative=True, minimum_duration=5)
++            self.do_RTL()
++        finally:
++            # back to stock SITL before the host goes away
++            self.reset_SITL_commandline()
++            proc.kill()
++            proc.wait()
++
+     def DynamicRpmNotchesESCMask(self):
+         """Check INS_HNTCH_ESCMSK excludes motors from the ESC telemetry notch."""
+         self.progress("Checking ESC mask for ESC telemetry driven dynamic notches")
+@@ -22486,6 +22516,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
+             self.ESCTelemLogRate,
+             self.RateThreadPostFilterGyroLog,
+             self.DynamicRpmNotchesESCMask,
++            self.EmbedSerialPhysics,
+             self.WPYawBehaviour1RTL,
+             self.AHRSSwitchBackendPositionNEReset,
+             self.GPSForYawAttitudeCorrection,
+-- 
+2.43.0
+

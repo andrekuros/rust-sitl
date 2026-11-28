@@ -1,0 +1,109 @@
+From 40da3743e573c905c7b60ca5e53cd1deb43f519f Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 27 Nov 2026 18:25:06 -0300
+Subject: [PATCH 2/5] AP_HAL_SITL: register embed models and support in-process
+ physics hosts
+
+- add the embed and embed-serial models (embed-serial first: names are
+  matched by prefix)
+- when the physics host lives in this process (it called ap_embed_register),
+  report shutdown/reboot to it instead of exit()ing or exec()ing the host
+- use the model's height above ground when it provides one
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_013nAee5nLzz86Wc1zZr9J96
+---
+ libraries/AP_HAL_SITL/HAL_SITL_Class.cpp | 17 +++++++++++++++++
+ libraries/AP_HAL_SITL/SITL_State.cpp     |  6 ++++++
+ libraries/AP_HAL_SITL/SITL_cmdline.cpp   |  9 +++++++++
+ 3 files changed, 32 insertions(+)
+
+diff --git a/libraries/AP_HAL_SITL/HAL_SITL_Class.cpp b/libraries/AP_HAL_SITL/HAL_SITL_Class.cpp
+index 42a23cb..5efe6c4 100644
+--- a/libraries/AP_HAL_SITL/HAL_SITL_Class.cpp
++++ b/libraries/AP_HAL_SITL/HAL_SITL_Class.cpp
+@@ -37,6 +37,7 @@
+ #include <AP_RCProtocol/AP_RCProtocol_config.h>
+ #include <AP_HAL/SIMState.h>
+ #include <AP_HAL/utility/Socket_native.h>
++#include <SITL/SIM_Embed.h>
+ 
+ using namespace HALSITL;
+ 
+@@ -299,6 +300,14 @@ void HAL_SITL::run(int argc, char * const argv[], Callbacks* callbacks) const
+     while (true) {
+         if (HALSITL::Scheduler::_should_exit) {
+             ::fprintf(stderr, "Exitting\n");
++#if AP_SIM_EMBED_ENABLED
++            if (ap_embed_host_registered()) {
++                // embedded in a host process: report and return from
++                // ap_main() rather than exit() the whole host
++                ap_embed_notify_exit(0);
++                return;
++            }
++#endif
+             exit(0);
+         }
+         if (fill_count++ % 10 == 0) {
+@@ -328,6 +337,14 @@ void HAL_SITL::run(int argc, char * const argv[], Callbacks* callbacks) const
+ 
+ void HAL_SITL::actually_reboot()
+ {
++#if AP_SIM_EMBED_ENABLED
++    if (ap_embed_host_registered()) {
++        // globals cannot be re-initialised in-process and we must not
++        // exec() the host binary: report, the host restarts us
++        ap_embed_notify_exit(-1);
++        abort();
++    }
++#endif
+ #if HAL_SITL_WASM_ENABLED
+     // Emscripten cannot exec; terminate so the host can recreate the Worker.
+     abort();
+diff --git a/libraries/AP_HAL_SITL/SITL_State.cpp b/libraries/AP_HAL_SITL/SITL_State.cpp
+index 1a388d1..b2d37c1 100644
+--- a/libraries/AP_HAL_SITL/SITL_State.cpp
++++ b/libraries/AP_HAL_SITL/SITL_State.cpp
+@@ -425,6 +425,12 @@ void SITL_State::set_height_agl(void)
+         return;
+     }
+ 
++    float override_height_m;
++    if (sitl_model != nullptr && sitl_model->height_agl_override(override_height_m)) {
++        _sitl->state.height_agl = override_height_m;
++        return;
++    }
++
+     if (is_equal(home_alt, -1.0f) && _sitl->state.altitude > 0) {
+         // remember home altitude as first non-zero altitude
+         home_alt = _sitl->state.altitude;
+diff --git a/libraries/AP_HAL_SITL/SITL_cmdline.cpp b/libraries/AP_HAL_SITL/SITL_cmdline.cpp
+index 0bd65a7..b8fb071 100644
+--- a/libraries/AP_HAL_SITL/SITL_cmdline.cpp
++++ b/libraries/AP_HAL_SITL/SITL_cmdline.cpp
+@@ -39,6 +39,8 @@
+ #include <SITL/SIM_Webots.h>
+ #include <SITL/SIM_Webots_Python.h>
+ #include <SITL/SIM_JSON.h>
++#include <SITL/SIM_Embed.h>
++#include <SITL/SIM_EmbedSerial.h>
+ #include <SITL/SIM_Blimp.h>
+ #include <SITL/SIM_NoVehicle.h>
+ #include <SITL/SIM_StratoBlimp.h>
+@@ -243,6 +245,13 @@ static const struct {
+ #if AP_SIM_JSON_ENABLED
+     { "JSON",               JSON::create },
+ #endif  // AP_SIM_JSON_ENABLED
++#if AP_SIM_EMBED_SERIAL_ENABLED
++    // before "embed": names are matched by prefix, in table order
++    { "embed-serial",       EmbedSerial::create },
++#endif  // AP_SIM_EMBED_SERIAL_ENABLED
++#if AP_SIM_EMBED_ENABLED
++    { "embed",              Embed::create },
++#endif  // AP_SIM_EMBED_ENABLED
+     { "blimp",              Blimp::create },
+     { "novehicle",          NoVehicle::create },
+ #if AP_SIM_STRATOBLIMP_ENABLED
+-- 
+2.43.0
+

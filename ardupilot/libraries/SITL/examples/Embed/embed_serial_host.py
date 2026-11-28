@@ -14,6 +14,8 @@ EmbedSerial), use --serial /dev/ttyUSB0 instead.
 
 The structs are ap_embed_t (libraries/SITL/ap_embed.h), framed as
   0xA5 0x5A type seq len_lo len_hi payload crc_lo crc_hi   (crc = MAVLink x25)
+AP_FLAKE8_CLEAN
+
 The model is a rigid-body quad-X matching SITL's default frame (3 kg, 0.35 m,
 hover at 39% thrust, MOT_THST_EXPO 0.65); set FRAME_TYPE 1 (X).
 """
@@ -22,6 +24,7 @@ import math
 import socket
 import struct
 import sys
+import time
 
 G = 9.80665
 SERVO_FMT = "<Q32H4f"                                   # ap_servo_frame_t
@@ -43,7 +46,7 @@ class Quad:
         self.m, diag, hover, self.expo = 3.0, 0.35, 0.39, 0.65
         self.arm = diag / 2 / math.sqrt(2)
         r2 = (diag / 2) ** 2
-        self.I = (self.m * 0.25 * r2, self.m * 0.25 * r2, self.m * 0.5 * r2)
+        self.inertia = (self.m * 0.25 * r2, self.m * 0.25 * r2, self.m * 0.5 * r2)
         self.tmax = self.m * G / 4 / hover
         self.dt, self.t = dt, 0.0
         self.pos, self.vel, self.w = [0.0] * 3, [0.0] * 3, [0.0] * 3
@@ -75,7 +78,7 @@ class Quad:
                sum(pos[i][0] * self.arm * thrust[i] for i in range(4)),
                sum(spin[i] * 0.02 * thrust[i] for i in range(4))]
         for k in range(3):
-            self.w[k] += tau[k] / self.I[k] * dt
+            self.w[k] += tau[k] / self.inertia[k] * dt
         w0, x, y, z = self.q
         p, q_, r = self.w
         dq = (-0.5 * (x * p + y * q_ + z * r), 0.5 * (w0 * p + y * r - z * q_),
@@ -144,9 +147,24 @@ def main():
     assert STATE_LEN == 272, STATE_LEN  # sizeof(ap_vehicle_state_t), ABI v2
     if a.tcp:
         host, port = a.tcp.rsplit(":", 1)
-        s = socket.create_connection((host, int(port)))
-        s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        print("frames served:", serve(lambda: s.recv(4096), s.sendall))
+        # SITL opens the port once the firmware is up, and a reboot re-executes
+        # it: keep (re)connecting, starting a fresh vehicle each time
+        while True:
+            deadline = time.time() + 120
+            while True:
+                try:
+                    s = socket.create_connection((host, int(port)))
+                    break
+                except OSError:
+                    if time.time() > deadline:
+                        return 1
+                    time.sleep(0.2)
+            s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            try:
+                print("frames served:", serve(lambda: s.recv(4096), s.sendall), flush=True)
+            except OSError:
+                pass
+            s.close()
     elif a.serial:
         import os
         import termios

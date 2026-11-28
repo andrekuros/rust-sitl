@@ -1,0 +1,28 @@
+From 77f1e7d3b080420a50b5bf3d5b958497192795b1 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 27 Nov 2026 18:25:06 -0300
+Subject: [PATCH 3/5] AP_HAL: allow EmbedSerial as the Simulation-on-Hardware
+ frame class
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_013nAee5nLzz86Wc1zZr9J96
+---
+ libraries/AP_HAL/SIMState.cpp | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/libraries/AP_HAL/SIMState.cpp b/libraries/AP_HAL/SIMState.cpp
+index 9cb6ec0..6a2e4cb 100644
+--- a/libraries/AP_HAL/SIMState.cpp
++++ b/libraries/AP_HAL/SIMState.cpp
+@@ -35,6 +35,8 @@ using namespace AP_HAL;
+ 
+ #include <AP_Terrain/AP_Terrain.h>
+ 
++#include <SITL/SIM_EmbedSerial.h>  // AP_SIM_FRAME_CLASS EmbedSerial (HITL)
++
+ #ifndef AP_SIM_FRAME_CLASS
+ #if APM_BUILD_TYPE(APM_BUILD_ArduCopter)
+ #define AP_SIM_FRAME_CLASS MultiCopter
+-- 
+2.43.0
+

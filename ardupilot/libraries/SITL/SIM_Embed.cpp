@@ -18,14 +18,35 @@
 using namespace SITL;
 
 static const ap_embed_vtable_t *g_host;
+// true when the host lives in this process (it called the public
+// ap_embed_register): then exit/reboot must not kill or exec() it
+static bool g_host_in_process;
+
+static bool vtable_ok(const ap_embed_vtable_t *vtable)
+{
+    return vtable != nullptr && vtable->abi_version == AP_EMBED_ABI_VERSION &&
+           vtable->step != nullptr;
+}
 
 extern "C" int ap_embed_register(const ap_embed_vtable_t *vtable)
 {
-    if (vtable == nullptr || vtable->abi_version != AP_EMBED_ABI_VERSION ||
-        vtable->step == nullptr) {
+    if (!vtable_ok(vtable)) {
         return -1;
     }
     g_host = vtable;
+    g_host_in_process = true;
+    return 0;
+}
+
+// for transports inside the firmware (e.g. EmbedSerial): the physics is
+// elsewhere, so the firmware keeps its normal exit/reboot behaviour
+int ap_embed_set_transport(const ap_embed_vtable_t *vtable)
+{
+    if (!vtable_ok(vtable)) {
+        return -1;
+    }
+    g_host = vtable;
+    g_host_in_process = false;
     return 0;
 }
 
@@ -39,7 +60,7 @@ void ap_embed_notify_exit(int code)
 
 bool ap_embed_host_registered(void)
 {
-    return g_host != nullptr;
+    return g_host != nullptr && g_host_in_process;
 }
 
 Embed::Embed(const char *frame_str) :

@@ -43,6 +43,7 @@ public:
 
     uint32_t timeouts;
     uint32_t crc_errors;
+    uint32_t consecutive_timeouts;
 
 private:
     AP_HAL::UARTDriver *uart;

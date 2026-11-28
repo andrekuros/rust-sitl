@@ -180,9 +180,9 @@ impl SensorModel {
 /// spin_min = 0 / spin_max = 1, as PX4's outputs already include idle.
 pub fn controls_to_servo_frame(c: &[f32; 16], motors: usize) -> ServoFrame {
     let mut f = ServoFrame::default();
-    for i in 0..motors.min(16) {
-        let v = if c[i].is_finite() { c[i].clamp(0.0, 1.0) } else { 0.0 };
-        f.servos_pwm[i] = 1000 + (v * 1000.0).round() as u16;
+    for (pwm, &ci) in f.servos_pwm.iter_mut().zip(c.iter()).take(motors.min(16)) {
+        let v = if ci.is_finite() { ci.clamp(0.0, 1.0) } else { 0.0 };
+        *pwm = 1000 + (v * 1000.0).round() as u16;
     }
     f
 }

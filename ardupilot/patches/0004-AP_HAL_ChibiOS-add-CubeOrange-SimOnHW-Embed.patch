@@ -1,0 +1,38 @@
+From 6163fd37ddc0a5b03e5d2f82a81ab3e93ee48a70 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 27 Nov 2026 18:25:06 -0300
+Subject: [PATCH 4/5] AP_HAL_ChibiOS: add CubeOrange-SimOnHW-Embed
+
+Simulation-on-Hardware with the vehicle physics on a PC, exchanged over
+SERIAL1 (EmbedSerial), for hardware-in-the-loop testing.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_013nAee5nLzz86Wc1zZr9J96
+---
+ .../hwdef/CubeOrange-SimOnHW-Embed/hwdef.dat       | 14 ++++++++++++++
+ 1 file changed, 14 insertions(+)
+ create mode 100644 libraries/AP_HAL_ChibiOS/hwdef/CubeOrange-SimOnHW-Embed/hwdef.dat
+
+diff --git a/libraries/AP_HAL_ChibiOS/hwdef/CubeOrange-SimOnHW-Embed/hwdef.dat b/libraries/AP_HAL_ChibiOS/hwdef/CubeOrange-SimOnHW-Embed/hwdef.dat
+new file mode 100644
+index 0000000..2bf0c4e
+--- /dev/null
++++ b/libraries/AP_HAL_ChibiOS/hwdef/CubeOrange-SimOnHW-Embed/hwdef.dat
+@@ -0,0 +1,14 @@
++# Simulation-on-Hardware with EXTERNAL physics (hardware-in-the-loop):
++# the CubeOrange runs the real flight code with simulated sensors, and the
++# vehicle physics runs on a PC (ap-embed hitl_bridge) over SERIAL1 (TELEM1).
++# On the PC:  hitl_bridge --serial /dev/ttyUSB0   (USB-serial adapter on TELEM1)
++
++include ../CubeOrange-SimOnHardWare/hwdef.dat
++
++undef HAL_SHORT_BOARD_NAME
++define HAL_SHORT_BOARD_NAME "CubeOrangeSimHITL"
++
++define AP_SIM_EMBED_ENABLED 1
++define AP_SIM_EMBED_SERIAL_ENABLED 1
++define AP_SIM_FRAME_CLASS EmbedSerial
++define AP_SIM_FRAME_STRING "embed-serial:1"
+-- 
+2.43.0
+

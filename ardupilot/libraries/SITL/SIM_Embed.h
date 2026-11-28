@@ -15,7 +15,10 @@
 
 // HAL hook: report shutdown (0) or reboot request (-1) to the host
 void ap_embed_notify_exit(int code);
+// true only for a host in this process (see ap_embed_register)
 bool ap_embed_host_registered(void);
+// register a firmware-internal transport (EmbedSerial) as the physics host
+int ap_embed_set_transport(const ap_embed_vtable_t *vtable);
 
 namespace SITL {
 

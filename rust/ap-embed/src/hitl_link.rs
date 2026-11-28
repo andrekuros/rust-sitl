@@ -53,7 +53,7 @@ impl Decoder {
         self.buf.extend_from_slice(d);
     }
     /// Next (seq, servo frame).
-    pub fn next(&mut self) -> Option<(u8, ServoFrame)> {
+    pub fn next_frame(&mut self) -> Option<(u8, ServoFrame)> {
         let want = std::mem::size_of::<ServoFrame>();
         loop {
             let i = self.buf.windows(2).position(|w| w == MAGIC)?;
@@ -110,7 +110,7 @@ impl<S: Read + Write> HitlLink<S> {
             .map_err(io::Error::other)?;
         let mut buf = [0u8; 4096];
         loop {
-            while let Some((seq, frame)) = self.dec.next() {
+            while let Some((seq, frame)) = self.dec.next_frame() {
                 let n = match self.last_fw_us {
                     None => 1,
                     Some(prev) => {
@@ -152,23 +152,22 @@ mod tests {
 
     #[test]
     fn decoder_round_trip_and_resync() {
-        let mut sf = ServoFrame::default();
-        sf.firmware_time_us = 42;
+        let mut sf = ServoFrame { firmware_time_us: 42, ..Default::default() };
         sf.servos_pwm[2] = 1500;
         let f = encode(TYPE_SERVO, 9, as_bytes(&sf));
         let mut d = Decoder::default();
         d.push(&[0x00, 0xA5, 0x01, 0xA5]); // junk incl. a false magic
         d.push(&f[..7]);
-        assert!(d.next().is_none());
+        assert!(d.next_frame().is_none());
         d.push(&f[7..]);
-        let (seq, got) = d.next().unwrap();
+        let (seq, got) = d.next_frame().unwrap();
         assert_eq!((seq, got.firmware_time_us, got.servos_pwm[2]), (9, 42, 1500));
         // corrupted CRC is dropped
         let mut bad = f.clone();
         let n = bad.len();
         bad[n - 1] ^= 0xFF;
         d.push(&bad);
-        assert!(d.next().is_none());
+        assert!(d.next_frame().is_none());
         assert_eq!(d.crc_errors, 1);
     }
 }

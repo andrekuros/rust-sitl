@@ -1,0 +1,918 @@
+From 1bda3ab07ba09a7bae00f6b8b4cdc664b15c3025 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 27 Nov 2026 18:25:06 -0300
+Subject: [PATCH 1/5] SITL: add Embed and EmbedSerial physics backends
+
+Embed (--model embed) hands the vehicle physics to a host through a small C
+ABI (ap_embed.h): the firmware, built with -DAP_MAIN=ap_main, can be linked
+into a host program that supplies ground-truth state each physics frame,
+called synchronously from the scheduler's sleep as SIM_JSON is, but with no
+socket or parser. The firmware clock follows the host's timestamps, so runs
+are lockstep and deterministic; SITL's sensor models still apply on top.
+ABI v2 adds RC input (scripted, reproducible flights without a GCS) and the
+height above the surface below the vehicle, used by optical flow and the
+downward rangefinder via a new Aircraft::height_agl_override().
+
+EmbedSerial (--model embed-serial:N) carries the same structs over a UART,
+for hardware-in-the-loop with Simulation-on-Hardware boards, or to drive
+SITL from another process. examples/Embed/embed_serial_host.py is a
+self-contained Python host.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_013nAee5nLzz86Wc1zZr9J96
+---
+ libraries/SITL/SIM_Aircraft.h                 |   5 +
+ libraries/SITL/SIM_Embed.cpp                  | 193 ++++++++++++++++++
+ libraries/SITL/SIM_Embed.h                    |  54 +++++
+ libraries/SITL/SIM_EmbedSerial.cpp            | 191 +++++++++++++++++
+ libraries/SITL/SIM_EmbedSerial.h              |  67 ++++++
+ libraries/SITL/SIM_config.h                   |   8 +
+ libraries/SITL/ap_embed.h                     | 117 +++++++++++
+ .../SITL/examples/Embed/embed_serial_host.py  | 183 +++++++++++++++++
+ 8 files changed, 818 insertions(+)
+ create mode 100644 libraries/SITL/SIM_Embed.cpp
+ create mode 100644 libraries/SITL/SIM_Embed.h
+ create mode 100644 libraries/SITL/SIM_EmbedSerial.cpp
+ create mode 100644 libraries/SITL/SIM_EmbedSerial.h
+ create mode 100644 libraries/SITL/ap_embed.h
+ create mode 100755 libraries/SITL/examples/Embed/embed_serial_host.py
+
+diff --git a/libraries/SITL/SIM_Aircraft.h b/libraries/SITL/SIM_Aircraft.h
+index a88b964..1b9eaf1 100644
+--- a/libraries/SITL/SIM_Aircraft.h
++++ b/libraries/SITL/SIM_Aircraft.h
+@@ -110,6 +110,11 @@ public:
+     /* fill a sitl_fdm structure from the simulator state */
+     void fill_fdm(struct sitl_fdm &fdm);
+ 
++    // a backend that knows the true height above the surface below the
++    // vehicle (e.g. an external world model) can override the flat-earth
++    // height used for optical flow / rangefinder emulation
++    virtual bool height_agl_override(float &height_m) const { return false; }
++
+     /* smooth sensors to provide kinematic consistancy */
+     void smooth_sensors(void);
+ 
+diff --git a/libraries/SITL/SIM_Embed.cpp b/libraries/SITL/SIM_Embed.cpp
+new file mode 100644
+index 0000000..a1d097c
+--- /dev/null
++++ b/libraries/SITL/SIM_Embed.cpp
+@@ -0,0 +1,193 @@
++/*
++  SITL::Embed — in-process physics host for ArduPilot SITL.
++
++  Modelled on SIM_JSON.cpp, minus the UDP socket and the JSON parser:
++  update() is called from SITL_State::_fdm_input_local() every time the
++  firmware's scheduler sleeps, and we call straight into the host.
++
++  SPDX-License-Identifier: GPL-3.0-or-later
++*/
++#include "SIM_Embed.h"
++
++#if AP_SIM_EMBED_ENABLED
++
++#include <AP_HAL/AP_HAL.h>
++#include <AP_Math/AP_Math.h>
++#include <string.h>
++
++using namespace SITL;
++
++static const ap_embed_vtable_t *g_host;
++// true when the host lives in this process (it called the public
++// ap_embed_register): then exit/reboot must not kill or exec() it
++static bool g_host_in_process;
++
++static bool vtable_ok(const ap_embed_vtable_t *vtable)
++{
++    return vtable != nullptr && vtable->abi_version == AP_EMBED_ABI_VERSION &&
++           vtable->step != nullptr;
++}
++
++extern "C" int ap_embed_register(const ap_embed_vtable_t *vtable)
++{
++    if (!vtable_ok(vtable)) {
++        return -1;
++    }
++    g_host = vtable;
++    g_host_in_process = true;
++    return 0;
++}
++
++// for transports inside the firmware (e.g. EmbedSerial): the physics is
++// elsewhere, so the firmware keeps its normal exit/reboot behaviour
++int ap_embed_set_transport(const ap_embed_vtable_t *vtable)
++{
++    if (!vtable_ok(vtable)) {
++        return -1;
++    }
++    g_host = vtable;
++    g_host_in_process = false;
++    return 0;
++}
++
++// called by HAL_SITL on shutdown (code 0) or reboot request (code -1)
++void ap_embed_notify_exit(int code)
++{
++    if (g_host != nullptr && g_host->on_exit != nullptr) {
++        g_host->on_exit(g_host->user, code);
++    }
++}
++
++bool ap_embed_host_registered(void)
++{
++    return g_host != nullptr && g_host_in_process;
++}
++
++Embed::Embed(const char *frame_str) :
++    Aircraft(frame_str)
++{
++    // the host owns time: never let SITL free-run ahead of the physics
++    use_time_sync = true;
++}
++
++void Embed::update(const struct sitl_input &input)
++{
++    if (g_host == nullptr) {
++        AP_HAL::panic("embed: no physics host registered (call ap_embed_register before ap_main)");
++    }
++
++    if (!host_initialised) {
++        if (g_host->init != nullptr &&
++            g_host->init(g_host->user,
++                         home.lat * 1.0e-7, home.lng * 1.0e-7,
++                         home.alt * 0.01f, home_yaw) != 0) {
++            AP_HAL::panic("embed: host init failed");
++        }
++        host_initialised = true;
++        base_time_us = time_now_us;
++    }
++
++    ap_servo_frame_t in {};
++    in.firmware_time_us = time_now_us;
++    static_assert(ARRAY_SIZE(input.servos) <= AP_EMBED_MAX_SERVOS, "servo count");
++    memcpy(in.servos_pwm, input.servos, sizeof(input.servos));
++    in.wind_speed_mps  = input.wind.speed;
++    in.wind_dir_deg    = input.wind.direction;
++    in.wind_turbulence = input.wind.turbulence;
++    in.wind_dir_z_deg  = input.wind.dir_z;
++
++    ap_vehicle_state_t out {};
++    if (g_host->step(g_host->user, &in, &out) != 0) {
++        AP_HAL::panic("embed: host step failed");
++    }
++
++    copy_state(out);
++
++    // firmware clock follows physics time exactly (lockstep)
++    if (last_timestamp_s < 0) {
++        first_timestamp_s = out.timestamp_s;
++    } else if (!(out.timestamp_s > last_timestamp_s)) {
++        AP_HAL::panic("embed: physics time must strictly increase");
++    }
++    last_timestamp_s = out.timestamp_s;
++    time_now_us = base_time_us +
++        uint64_t(llround((out.timestamp_s - first_timestamp_s) * 1.0e6));
++    // first frame: advance by one nominal frame so the clock moves
++    if (time_now_us == base_time_us) {
++        time_now_us += frame_time_us;
++    }
++
++    // match SITL's notion of frame rate to the host's step, then let SITL
++    // pace wall-clock time to SIM_SPEEDUP (time is already advanced, so
++    // time_advance() only sleeps; a huge SIM_SPEEDUP = run flat out)
++    const double dt = out.timestamp_s - prev_timestamp_s;
++    if (prev_timestamp_s >= 0 && dt > 0 && dt < 0.1) {
++        adjust_frame_time(1.0 / dt);
++    }
++    prev_timestamp_s = out.timestamp_s;
++    time_advance();
++
++    update_mag_field_bf();
++}
++
++void Embed::copy_state(const ap_vehicle_state_t &s)
++{
++    gyro       = Vector3f(s.gyro_body_rps[0], s.gyro_body_rps[1], s.gyro_body_rps[2]);
++    accel_body = Vector3f(s.accel_body_mps2[0], s.accel_body_mps2[1], s.accel_body_mps2[2]);
++    velocity_ef = Vector3f(s.vel_ned_mps[0], s.vel_ned_mps[1], s.vel_ned_mps[2]);
++
++    // host position is relative to home; SITL keeps it relative to origin
++    position = Vector3d(s.pos_ned_m[0], s.pos_ned_m[1], s.pos_ned_m[2]);
++    position.xy() += origin.get_distance_NE_double(home);
++
++    Quaternion q(s.quat_wxyz[0], s.quat_wxyz[1], s.quat_wxyz[2], s.quat_wxyz[3]);
++    q.normalize();
++    q.rotation_matrix(dcm);
++
++    if (s.valid_mask & AP_EMBED_HAS_WIND) {
++        wind_ef = Vector3f(s.wind_ned_mps[0], s.wind_ned_mps[1], s.wind_ned_mps[2]);
++    }
++    if (s.valid_mask & AP_EMBED_HAS_AIRSPEED) {
++        airspeed = s.airspeed_mps;
++        airspeed_pitot = s.airspeed_mps;
++    } else {
++        velocity_air_ef = velocity_ef - wind_ef;
++        velocity_air_bf = dcm.transposed() * velocity_air_ef;
++        update_eas_airspeed();
++    }
++
++    for (uint8_t i = 0; i < AP_EMBED_MAX_RANGEFINDERS && i < ARRAY_SIZE(rangefinder_m); i++) {
++        if (s.valid_mask & AP_EMBED_HAS_RANGEFINDER(i)) {
++            rangefinder_m[i] = s.rangefinder_m[i];
++        }
++    }
++    if (s.valid_mask & AP_EMBED_HAS_BATTERY) {
++        battery_voltage = s.battery_voltage_v;
++        battery_current = s.battery_current_a;
++    }
++    if (s.valid_mask & AP_EMBED_HAS_RC) {
++        // same scaling as SIM_JSON / AP_RCProtocol_FDM: 0..1 for 1000..2000us
++        rcin_chan_count = 0;
++        for (uint8_t i = 0; i < AP_EMBED_MAX_RC && i < ARRAY_SIZE(rcin); i++) {
++            if (s.rc_pwm[i] == 0) {
++                break;
++            }
++            rcin[i] = (s.rc_pwm[i] - 1000.0f) * 0.001f;
++            rcin_chan_count = i + 1;
++        }
++    }
++    have_height_agl = (s.valid_mask & AP_EMBED_HAS_HEIGHT_AGL) != 0;
++    host_height_agl = s.height_agl_m;
++    if (s.valid_mask & AP_EMBED_HAS_RPM) {
++        motor_mask = 0;
++        for (uint8_t i = 0; i < AP_EMBED_MAX_RPM; i++) {
++            rpm[i] = s.rpm[i];
++            motor_mask |= (1U << i);
++        }
++    }
++
++    // lat/lng/alt from the NED position
++    update_position();
++}
++
++#endif  // AP_SIM_EMBED_ENABLED
+diff --git a/libraries/SITL/SIM_Embed.h b/libraries/SITL/SIM_Embed.h
+new file mode 100644
+index 0000000..0170419
+--- /dev/null
++++ b/libraries/SITL/SIM_Embed.h
+@@ -0,0 +1,54 @@
++/*
++  SITL physics backend that delegates to an in-process host via the
++  ap_embed C ABI (see ap_embed.h). Select with --model embed.
++
++  SPDX-License-Identifier: GPL-3.0-or-later
++*/
++#pragma once
++
++#include "SIM_config.h"
++
++#if AP_SIM_EMBED_ENABLED
++
++#include "SIM_Aircraft.h"
++#include "ap_embed.h"
++
++// HAL hook: report shutdown (0) or reboot request (-1) to the host
++void ap_embed_notify_exit(int code);
++// true only for a host in this process (see ap_embed_register)
++bool ap_embed_host_registered(void);
++// register a firmware-internal transport (EmbedSerial) as the physics host
++int ap_embed_set_transport(const ap_embed_vtable_t *vtable);
++
++namespace SITL {
++
++class Embed : public Aircraft {
++public:
++    Embed(const char *frame_str);
++
++    void update(const struct sitl_input &input) override;
++
++    bool height_agl_override(float &height_m) const override {
++        height_m = host_height_agl;
++        return have_height_agl;
++    }
++
++    static Aircraft *create(const char *frame_str) {
++        return NEW_NOTHROW Embed(frame_str);
++    }
++
++private:
++    void copy_state(const ap_vehicle_state_t &s);
++
++    bool host_initialised;
++    double first_timestamp_s;
++    uint64_t base_time_us;
++    double last_timestamp_s = -1;
++    double prev_timestamp_s = -1;
++    bool have_height_agl;
++    float host_height_agl;
++};
++
++}  // namespace SITL
++
++#endif  // AP_SIM_EMBED_ENABLED
+diff --git a/libraries/SITL/SIM_EmbedSerial.cpp b/libraries/SITL/SIM_EmbedSerial.cpp
+new file mode 100644
+index 0000000..0764d3c
+--- /dev/null
++++ b/libraries/SITL/SIM_EmbedSerial.cpp
+@@ -0,0 +1,191 @@
++/*
++  SITL::EmbedSerial — see SIM_EmbedSerial.h.
++
++  SPDX-License-Identifier: GPL-3.0-or-later
++*/
++#include "SIM_EmbedSerial.h"
++
++#if AP_SIM_EMBED_SERIAL_ENABLED
++
++#include <stdlib.h>
++#include <string.h>
++
++#if CONFIG_HAL_BOARD == HAL_BOARD_SITL
++#include <unistd.h>
++#endif
++
++extern const AP_HAL::HAL& hal;
++
++using namespace SITL;
++
++static constexpr uint8_t MAGIC0 = 0xA5;
++static constexpr uint8_t MAGIC1 = 0x5A;
++static constexpr uint8_t TYPE_SERVO = 1;
++static constexpr uint8_t TYPE_STATE = 2;
++static constexpr uint32_t REPLY_TIMEOUT_US = 200000;
++
++// CRC-16/MCRF4XX, as MAVLink's "x25" (same routine as the Rust side)
++static uint16_t crc_x25(const uint8_t *buf, uint32_t len, uint16_t crc)
++{
++    for (uint32_t i = 0; i < len; i++) {
++        uint8_t tmp = buf[i] ^ (uint8_t)(crc & 0xFF);
++        tmp ^= (tmp << 4);
++        crc = (crc >> 8) ^ (tmp << 8) ^ (tmp << 3) ^ (tmp >> 4);
++    }
++    return crc;
++}
++
++static int serial_step(void *user, const ap_servo_frame_t *in, ap_vehicle_state_t *out)
++{
++    return ((EmbedSerial *)user)->exchange(*in, *out);
++}
++
++EmbedSerial::EmbedSerial(const char *frame_str) :
++    Embed(frame_str)
++{
++    // frame string "embed-serial:N" selects SERIALn
++    const char *colon = strchr(frame_str, ':');
++    port = colon ? (uint8_t)atoi(colon + 1) : 1;
++
++    static ap_embed_vtable_t vt;
++    vt.abi_version = AP_EMBED_ABI_VERSION;
++    vt.user = this;
++    vt.init = nullptr;
++    vt.step = serial_step;
++    vt.on_exit = nullptr;
++    ap_embed_set_transport(&vt);
++}
++
++void EmbedSerial::send_frame(uint8_t type, const void *payload, uint16_t len)
++{
++    uint8_t hdr[6] { MAGIC0, MAGIC1, type, seq, uint8_t(len & 0xFF), uint8_t(len >> 8) };
++    uint16_t crc = crc_x25(&hdr[2], 4, 0xFFFF);
++    crc = crc_x25((const uint8_t *)payload, len, crc);
++    const uint8_t tail[2] { uint8_t(crc & 0xFF), uint8_t(crc >> 8) };
++    uart->write(hdr, sizeof(hdr));
++    uart->write((const uint8_t *)payload, len);
++    uart->write(tail, sizeof(tail));
++}
++
++void EmbedSerial::service_uart()
++{
++#if CONFIG_HAL_BOARD == HAL_BOARD_SITL
++    // SITL UARTs are serviced from the IO "thread", which doesn't run while
++    // the physics step is in progress: pump the socket ourselves
++    uart->_timer_tick();
++#endif
++}
++
++bool EmbedSerial::poll_reply(ap_vehicle_state_t &out)
++{
++    const uint16_t want = 6 + sizeof(ap_vehicle_state_t) + 2;
++    while (uart->available() > 0) {
++        uint8_t b;
++        if (uart->read(&b, 1) != 1) {
++            break;
++        }
++        if (rx_len == 0 && b != MAGIC0) {
++            continue;
++        }
++        if (rx_len == 1 && b != MAGIC1) {
++            rx_len = (b == MAGIC0) ? 1 : 0;
++            continue;
++        }
++        if (rx_len < sizeof(rx)) {
++            rx[rx_len++] = b;
++        }
++        if (rx_len == 6) {
++            const uint16_t len = rx[4] | (rx[5] << 8);
++            if (rx[2] != TYPE_STATE || len != sizeof(ap_vehicle_state_t)) {
++                rx_len = 0;  // not for us / wrong ABI: resync
++            }
++        }
++        if (rx_len == want) {
++            rx_len = 0;
++            uint16_t crc = crc_x25(&rx[2], 4 + sizeof(ap_vehicle_state_t), 0xFFFF);
++            const uint16_t got = rx[want - 2] | (rx[want - 1] << 8);
++            if (crc != got) {
++                crc_errors++;
++                continue;
++            }
++            if (rx[3] != seq) {
++                continue;  // stale reply to an earlier frame
++            }
++            memcpy(&out, &rx[6], sizeof(out));
++            return true;
++        }
++    }
++    return false;
++}
++
++int EmbedSerial::exchange(const ap_servo_frame_t &in, ap_vehicle_state_t &out)
++{
++    if (uart == nullptr) {
++        uart = hal.serial(port);
++        if (uart == nullptr) {
++            return -1;
++        }
++    }
++    if (!started) {
++        uart->begin(2000000, 1024, 4096);
++        started = true;
++    }
++
++    seq++;
++    send_frame(TYPE_SERVO, &in, sizeof(in));
++    service_uart();
++
++#if CONFIG_HAL_BOARD == HAL_BOARD_SITL
++    // SITL's clock is stopped while the physics steps: count wall time.
++    // Until the PC has answered once, wait indefinitely (boot before bridge).
++    for (uint32_t waited_us = 0; !have_state || waited_us < REPLY_TIMEOUT_US; waited_us += 20) {
++        if (!have_state && waited_us > 0 && waited_us % 2000000 == 0) {
++            ::printf("embed-serial: waiting for physics on SERIAL%u\n", port);
++            seq++;
++            send_frame(TYPE_SERVO, &in, sizeof(in));  // re-announce
++        }
++        service_uart();
++        if (poll_reply(out)) {
++            last_state = out;
++            have_state = true;
++            consecutive_timeouts = 0;
++            return 0;
++        }
++        usleep(20);
++    }
++#else
++    uint32_t t0 = AP_HAL::micros();
++    while (!have_state || AP_HAL::micros() - t0 < REPLY_TIMEOUT_US) {
++        if (!have_state && AP_HAL::micros() - t0 > 1000000) {
++            t0 = AP_HAL::micros();
++            seq++;
++            send_frame(TYPE_SERVO, &in, sizeof(in));  // re-announce until the PC answers
++        }
++        if (poll_reply(out)) {
++            last_state = out;
++            have_state = true;
++            return 0;
++        }
++        hal.scheduler->delay_microseconds(50);
++    }
++#endif
++
++    // no answer: hold the last state (advancing its clock) so the firmware
++    // keeps running; the counter is visible for diagnostics
++    timeouts++;
++#if CONFIG_HAL_BOARD == HAL_BOARD_SITL
++    // in SITL a vanished host would otherwise leave the firmware crawling
++    // at one frame per timeout: fail loudly instead
++    if (++consecutive_timeouts > 25) {
++        AP_HAL::panic("embed-serial: physics host on SERIAL%u stopped answering", port);
++    }
++#endif
++    if (!have_state) {
++        return -1;
++    }
++    last_state.timestamp_s += 1.0 / get_rate_hz();
++    out = last_state;
++    return 0;
++}
++
++#endif  // AP_SIM_EMBED_SERIAL_ENABLED
+diff --git a/libraries/SITL/SIM_EmbedSerial.h b/libraries/SITL/SIM_EmbedSerial.h
+new file mode 100644
+index 0000000..5047340
+--- /dev/null
++++ b/libraries/SITL/SIM_EmbedSerial.h
+@@ -0,0 +1,67 @@
++/*
++  SITL::EmbedSerial — hardware-in-the-loop transport for the ap_embed ABI.
++
++  The flight controller runs the real flight code with simulated sensors
++  (Simulation-on-Hardware), and the vehicle physics runs on a PC: every
++  physics frame, the servo outputs go out over a serial port (USB CDC or
++  UART) and the PC answers with the vehicle state. Same structs as
++  SIM_Embed (ap_embed.h), framed with a header and CRC.
++
++  SITL (to test without hardware):  --model embed-serial:5 --serial5 tcp:5765
++  Hardware (hwdef.dat, with SimOnHW.inc):
++      define AP_SIM_EMBED_SERIAL_ENABLED 1
++      define AP_SIM_FRAME_CLASS EmbedSerial
++      define AP_SIM_FRAME_STRING "embed-serial:1"     # SERIAL1
++
++  Wire format (little-endian):
++      0xA5 0x5A  type:u8  seq:u8  len:u16  payload[len]  crc16(x25 over type..payload)
++      type 1 = ap_servo_frame_t (FC -> PC), 2 = ap_vehicle_state_t (PC -> FC)
++
++  SPDX-License-Identifier: GPL-3.0-or-later
++*/
++#pragma once
++
++#include "SIM_config.h"
++
++#if AP_SIM_EMBED_SERIAL_ENABLED
++
++#include "SIM_Embed.h"
++#include <AP_HAL/AP_HAL.h>
++
++namespace SITL {
++
++class EmbedSerial : public Embed {
++public:
++    EmbedSerial(const char *frame_str);
++
++    static Aircraft *create(const char *frame_str) {
++        return NEW_NOTHROW EmbedSerial(frame_str);
++    }
++
++    // transport, used by the vtable trampolines
++    int exchange(const ap_servo_frame_t &in, ap_vehicle_state_t &out);
++
++    uint32_t timeouts;
++    uint32_t crc_errors;
++    uint32_t consecutive_timeouts;
++
++private:
++    AP_HAL::UARTDriver *uart;
++    uint8_t port;
++    uint8_t seq;
++    bool started;
++    ap_vehicle_state_t last_state {};
++    bool have_state;
++
++    // receive parser
++    uint8_t rx[sizeof(ap_vehicle_state_t) + 8];
++    uint16_t rx_len;
++
++    void send_frame(uint8_t type, const void *payload, uint16_t len);
++    bool poll_reply(ap_vehicle_state_t &out);
++    void service_uart();
++};
++
++}  // namespace SITL
++
++#endif  // AP_SIM_EMBED_SERIAL_ENABLED
+diff --git a/libraries/SITL/SIM_config.h b/libraries/SITL/SIM_config.h
+index 45ef88c..0bfa7e0 100644
+--- a/libraries/SITL/SIM_config.h
++++ b/libraries/SITL/SIM_config.h
+@@ -394,6 +394,14 @@
+ #define AP_SIM_JSBSIM_ENABLED (CONFIG_HAL_BOARD == HAL_BOARD_SITL)
+ #endif  // AP_SIM_JSBSIM_ENABLED
+ 
++#ifndef AP_SIM_EMBED_ENABLED
++#define AP_SIM_EMBED_ENABLED (CONFIG_HAL_BOARD == HAL_BOARD_SITL)
++#endif  // AP_SIM_EMBED_ENABLED
++
++#ifndef AP_SIM_EMBED_SERIAL_ENABLED
++#define AP_SIM_EMBED_SERIAL_ENABLED AP_SIM_EMBED_ENABLED
++#endif  // AP_SIM_EMBED_SERIAL_ENABLED
++
+ #ifndef AP_SIM_JSON_ENABLED
+ #define AP_SIM_JSON_ENABLED (CONFIG_HAL_BOARD == HAL_BOARD_SITL)
+ #endif  // AP_SIM_JSON_ENABLED
+diff --git a/libraries/SITL/ap_embed.h b/libraries/SITL/ap_embed.h
+new file mode 100644
+index 0000000..59058e5
+--- /dev/null
++++ b/libraries/SITL/ap_embed.h
+@@ -0,0 +1,117 @@
++/*
++ * ap_embed.h — C ABI for running ArduPilot SITL firmware in-process,
++ * with vehicle physics supplied by a host program (e.g. a Rust simulator).
++ *
++ * Build the firmware with:  -DAP_MAIN=ap_main -DAP_SIM_EMBED_ENABLED=1 -fPIC
++ * and start it with the model "embed" (argv: --model embed ...).
++ *
++ * Control flow (unchanged from stock SITL):
++ *   the firmware owns its main loop. Whenever the scheduler sleeps it
++ *   calls the physics model once; that model is SITL::Embed, which calls
++ *   vtable->step() below. The returned timestamp becomes the firmware's
++ *   clock, so the run is lockstep and deterministic by construction.
++ *
++ * Conventions (same as ArduPilot SITL):
++ *   - Earth frame NED, body frame FRD, SI units, angles in radians.
++ *   - accel_body is SPECIFIC FORCE (what an IMU measures): a vehicle
++ *     sitting level on the ground reads (0, 0, -9.80665).
++ *   - pos_ned_m is relative to the home location given to init().
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later  (it is linked into ArduPilot)
++ */
++#ifndef AP_EMBED_H
++#define AP_EMBED_H
++
++#include <stdint.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++#define AP_EMBED_ABI_VERSION 2u  /* v2: RC input, height AGL */
++#define AP_EMBED_MAX_SERVOS 32
++#define AP_EMBED_MAX_RANGEFINDERS 6
++#define AP_EMBED_MAX_RPM 12
++#define AP_EMBED_MAX_RC 16
++
++/* Firmware -> physics, once per physics frame. */
++typedef struct {
++    uint64_t firmware_time_us;          /* firmware clock at this call */
++    uint16_t servos_pwm[AP_EMBED_MAX_SERVOS]; /* 0 = channel not output */
++    float wind_speed_mps;               /* from SIM_WIND_* params */
++    float wind_dir_deg;
++    float wind_turbulence;
++    float wind_dir_z_deg;
++} ap_servo_frame_t;
++
++/* Bits for ap_vehicle_state_t.valid_mask (optional fields). */
++#define AP_EMBED_HAS_RANGEFINDER(i) (1u << (i))      /* bits 0..5  */
++#define AP_EMBED_HAS_BATTERY        (1u << 8)
++#define AP_EMBED_HAS_RPM            (1u << 9)
++#define AP_EMBED_HAS_AIRSPEED       (1u << 10)
++#define AP_EMBED_HAS_WIND           (1u << 11)
++#define AP_EMBED_HAS_RC             (1u << 12)   /* v2: rc_pwm[] valid */
++#define AP_EMBED_HAS_HEIGHT_AGL     (1u << 13)   /* v2: height_agl_m valid */
++
++/* Physics -> firmware: ground-truth rigid-body state after the step.
++ * ArduPilot's own sensor layer (SIM_IMU_*, SIM_GPS_*, SIM_BARO_* params)
++ * still adds noise, bias, lag and dropouts on top of this. */
++typedef struct {
++    double timestamp_s;                 /* physics time, strictly increasing */
++    double pos_ned_m[3];
++    double vel_ned_mps[3];
++    double quat_wxyz[4];                /* body -> NED rotation */
++    double gyro_body_rps[3];
++    double accel_body_mps2[3];          /* specific force, see header note */
++
++    uint32_t valid_mask;
++    float rangefinder_m[AP_EMBED_MAX_RANGEFINDERS];
++    float battery_voltage_v;
++    float battery_current_a;
++    float rpm[AP_EMBED_MAX_RPM];
++    float airspeed_mps;
++    float wind_ned_mps[3];
++
++    /* v2 — RC receiver input seen by the firmware (as if from a radio):
++     * PWM per channel, 0 = channel absent. Lets a host script whole
++     * flights at sim timestamps, so they are bit-for-bit reproducible. */
++    uint16_t rc_pwm[AP_EMBED_MAX_RC];
++    /* v2 — true height of the vehicle above the surface below it (e.g. a
++     * table under an indoor quad). Feeds SITL's optical-flow and
++     * rangefinder emulation instead of the flat-earth estimate. */
++    float height_agl_m;
++} ap_vehicle_state_t;
++
++typedef struct {
++    uint32_t abi_version;               /* must be AP_EMBED_ABI_VERSION */
++    void *user;                         /* passed back to every callback */
++
++    /* Called once, on the firmware main thread, before the first step.
++     * Return 0 on success. */
++    int (*init)(void *user, double home_lat_deg, double home_lng_deg,
++                float home_alt_m, float home_yaw_deg);
++
++    /* Advance the physics by one frame. Return 0 on success; non-zero
++     * stops the firmware (AP_HAL::panic). Must not call back into the
++     * firmware. */
++    int (*step)(void *user, const ap_servo_frame_t *in,
++                ap_vehicle_state_t *out);
++
++    /* Firmware is about to exit (or reboot). Optional, may be NULL. */
++    void (*on_exit)(void *user, int code);
++} ap_embed_vtable_t;
++
++/* Register the physics host. Call before ap_main(). Returns 0 on success,
++ * -1 on a NULL table or ABI mismatch. The table must outlive the firmware. */
++int ap_embed_register(const ap_embed_vtable_t *vtable);
++
++/* The firmware entry point (main() renamed via -DAP_MAIN=ap_main).
++ * Runs the vehicle forever on the calling thread. Only one instance per
++ * process: ArduPilot uses global singletons. */
++int ap_main(int argc, char *const argv[]);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif /* AP_EMBED_H */
+diff --git a/libraries/SITL/examples/Embed/embed_serial_host.py b/libraries/SITL/examples/Embed/embed_serial_host.py
+new file mode 100755
+index 0000000..80f1c0e
+--- /dev/null
++++ b/libraries/SITL/examples/Embed/embed_serial_host.py
+@@ -0,0 +1,183 @@
++#!/usr/bin/env python3
++"""
++Minimal physics host for the SITL "embed-serial" backend (SIM_EmbedSerial),
++in plain Python, to try the backend without any other tooling.
++
++    # terminal 1: copter, physics over SERIAL5 (TCP server on 5765)
++    sim_vehicle.py -v ArduCopter -f embed-serial:5 -A "--serial5 tcp:5765" \
++        --add-param-file=Tools/autotest/default_params/copter.parm
++    # terminal 2:
++    python3 libraries/SITL/examples/Embed/embed_serial_host.py --tcp 127.0.0.1:5765
++
++On hardware (a Simulation-on-Hardware build with AP_SIM_FRAME_CLASS
++EmbedSerial), use --serial /dev/ttyUSB0 instead.
++
++The structs are ap_embed_t (libraries/SITL/ap_embed.h), framed as
++  0xA5 0x5A type seq len_lo len_hi payload crc_lo crc_hi   (crc = MAVLink x25)
++AP_FLAKE8_CLEAN
++
++The model is a rigid-body quad-X matching SITL's default frame (3 kg, 0.35 m,
++hover at 39% thrust, MOT_THST_EXPO 0.65); set FRAME_TYPE 1 (X).
++"""
++import argparse
++import math
++import socket
++import struct
++import sys
++import time
++
++G = 9.80665
++SERVO_FMT = "<Q32H4f"                                   # ap_servo_frame_t
++STATE_FMT = "<d3d3d4d3d3dI6fff12ff3f16Hf"                # ap_vehicle_state_t (v2), no padding
++SERVO_LEN, STATE_LEN = struct.calcsize(SERVO_FMT), struct.calcsize(STATE_FMT)
++HAS_BATTERY, HAS_RC = 1 << 8, 1 << 12
++
++
++def x25(data, crc=0xFFFF):
++    for b in data:
++        t = (b ^ (crc & 0xFF)) & 0xFF
++        t = (t ^ (t << 4)) & 0xFF
++        crc = ((crc >> 8) ^ (t << 8) ^ (t << 3) ^ (t >> 4)) & 0xFFFF
++    return crc
++
++
++class Quad:
++    def __init__(self, dt=1.0 / 1200):
++        self.m, diag, hover, self.expo = 3.0, 0.35, 0.39, 0.65
++        self.arm = diag / 2 / math.sqrt(2)
++        r2 = (diag / 2) ** 2
++        self.inertia = (self.m * 0.25 * r2, self.m * 0.25 * r2, self.m * 0.5 * r2)
++        self.tmax = self.m * G / 4 / hover
++        self.dt, self.t = dt, 0.0
++        self.pos, self.vel, self.w = [0.0] * 3, [0.0] * 3, [0.0] * 3
++        self.q = [1.0, 0.0, 0.0, 0.0]
++        self.motor = [0.0] * 4
++
++    @staticmethod
++    def rot(q, v, inverse=False):
++        w, x, y, z = q
++        if inverse:
++            x, y, z = -x, -y, -z
++        return [(1 - 2 * (y * y + z * z)) * v[0] + 2 * (x * y - w * z) * v[1] + 2 * (x * z + w * y) * v[2],
++                2 * (x * y + w * z) * v[0] + (1 - 2 * (x * x + z * z)) * v[1] + 2 * (y * z - w * x) * v[2],
++                2 * (x * z - w * y) * v[0] + 2 * (y * z + w * x) * v[1] + (1 - 2 * (x * x + y * y)) * v[2]]
++
++    def step(self, pwm):
++        dt = self.dt
++        thrust = []
++        for i in range(4):
++            lo, hi = 1150.0, 1950.0                     # MOT_SPIN_MIN/MAX 0.15/0.95
++            c = 0.0 if pwm[i] < lo else min(1.0, (pwm[i] - lo) / (hi - lo))
++            self.motor[i] += (c - self.motor[i]) * min(1.0, dt / 0.02)
++            m = self.motor[i]
++            thrust.append(self.tmax * ((1 - self.expo) * m + self.expo * m * m))
++        # quad-X, ArduCopter motor order 1 FR, 2 BL, 3 FL, 4 BR; 1,2 spin CCW
++        pos = ((1, 1), (-1, -1), (1, -1), (-1, 1))
++        spin = (1, 1, -1, -1)
++        tau = [sum(-pos[i][1] * self.arm * thrust[i] for i in range(4)),
++               sum(pos[i][0] * self.arm * thrust[i] for i in range(4)),
++               sum(spin[i] * 0.02 * thrust[i] for i in range(4))]
++        for k in range(3):
++            self.w[k] += tau[k] / self.inertia[k] * dt
++        w0, x, y, z = self.q
++        p, q_, r = self.w
++        dq = (-0.5 * (x * p + y * q_ + z * r), 0.5 * (w0 * p + y * r - z * q_),
++              0.5 * (w0 * q_ + z * p - x * r), 0.5 * (w0 * r + x * q_ - y * p))
++        self.q = [self.q[k] + dq[k] * dt for k in range(4)]
++        n = math.sqrt(sum(v * v for v in self.q))
++        self.q = [v / n for v in self.q]
++        vb = self.rot(self.q, self.vel, inverse=True)
++        f_body = [-0.3 * vb[0] / self.m, -0.3 * vb[1] / self.m, (-sum(thrust) - 0.3 * vb[2]) / self.m]
++        fe = self.rot(self.q, f_body)
++        acc = [fe[0], fe[1], fe[2] + G]
++        if self.pos[2] >= 0 and acc[2] >= 0:            # on the ground
++            acc, self.vel, self.w, self.pos[2] = [0.0] * 3, [0.0] * 3, [0.0] * 3, 0.0
++        for k in range(3):
++            self.vel[k] += acc[k] * dt
++            self.pos[k] += self.vel[k] * dt
++        if self.pos[2] > 0:
++            self.pos[2], self.vel[2] = 0.0, min(self.vel[2], 0.0)
++        self.t += dt
++        sf = self.rot(self.q, [acc[0], acc[1], acc[2] - G], inverse=True)
++        rng = [max(0.0, -self.pos[2])] + [float("nan")] * 5
++        return struct.pack(STATE_FMT, self.t, *self.pos, *self.vel, *self.q, *self.w, *sf,
++                           HAS_BATTERY | 1, *rng, 12.6, 5.0 + 30.0 * (sum(thrust) / (4 * self.tmax)) ** 1.5,
++                           *([0.0] * 12), 0.0, 0.0, 0.0, 0.0, *([0] * 16), 0.0)
++
++
++def serve(stream_read, stream_write):
++    quad, buf, frames = Quad(), b"", 0
++    while True:
++        chunk = stream_read()
++        if not chunk:
++            return frames
++        buf += chunk
++        while True:
++            i = buf.find(b"\xA5\x5A")
++            if i < 0:
++                buf = buf[-1:]
++                break
++            buf = buf[i:]
++            if len(buf) < 6:
++                break
++            kind, seq, length = buf[2], buf[3], buf[4] | (buf[5] << 8)
++            if kind != 1 or length != SERVO_LEN:
++                buf = buf[2:]
++                continue
++            if len(buf) < 8 + length:
++                break
++            frame, buf = buf[:8 + length], buf[8 + length:]
++            if x25(frame[2:6 + length]) != (frame[6 + length] | (frame[7 + length] << 8)):
++                continue
++            fields = struct.unpack(SERVO_FMT, frame[6:6 + length])
++            state = quad.step(fields[1:33])
++            hdr = bytes([2, seq, STATE_LEN & 0xFF, STATE_LEN >> 8])
++            crc = x25(hdr + state)
++            stream_write(b"\xA5\x5A" + hdr + state + bytes([crc & 0xFF, crc >> 8]))
++            frames += 1
++            if frames % 12000 == 0:
++                print(f"t={quad.t:7.1f}s alt={-quad.pos[2]:6.2f} m pwm={fields[1:5]}", flush=True)
++
++
++def main():
++    ap = argparse.ArgumentParser()
++    ap.add_argument("--tcp", help="host:port of the SITL serial port (e.g. 127.0.0.1:5765)")
++    ap.add_argument("--serial", help="serial device of a Simulation-on-Hardware board")
++    a = ap.parse_args()
++    assert STATE_LEN == 272, STATE_LEN  # sizeof(ap_vehicle_state_t), ABI v2
++    if a.tcp:
++        host, port = a.tcp.rsplit(":", 1)
++        # SITL opens the port once the firmware is up, and a reboot re-executes
++        # it: keep (re)connecting, starting a fresh vehicle each time
++        while True:
++            deadline = time.time() + 120
++            while True:
++                try:
++                    s = socket.create_connection((host, int(port)))
++                    break
++                except OSError:
++                    if time.time() > deadline:
++                        return 1
++                    time.sleep(0.2)
++            s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
++            try:
++                print("frames served:", serve(lambda: s.recv(4096), s.sendall), flush=True)
++            except OSError:
++                pass
++            s.close()
++    elif a.serial:
++        import os
++        import termios
++        import tty
++        fd = os.open(a.serial, os.O_RDWR | os.O_NOCTTY)
++        tty.setraw(fd)
++        termios.tcflush(fd, termios.TCIOFLUSH)
++        print("frames served:", serve(lambda: os.read(fd, 4096), lambda b: os.write(fd, b)))
++    else:
++        ap.print_help()
++        return 2
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+-- 
+2.43.0
+

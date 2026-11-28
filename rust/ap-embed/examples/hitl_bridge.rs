@@ -72,7 +72,7 @@ fn main() -> std::io::Result<()> {
             next += 0.1;
             if let Some(o) = out.as_mut() {
                 let _ = writeln!(o, "{:.3},{:.4},{:.4},{:.4},{:.3},{:.2},{}", s.timestamp_s, s.pos_ned_m[0], s.pos_ned_m[1], s.pos_ned_m[2], s.battery_voltage_v, s.battery_current_a, f.servos_pwm[0]);
-                if (s.timestamp_s * 10.0).round() as u64 % 50 == 0 {
+                if ((s.timestamp_s * 10.0).round() as u64).is_multiple_of(50) {
                     let _ = o.flush();
                 }
             }
