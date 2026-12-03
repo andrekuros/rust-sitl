@@ -11,6 +11,8 @@
 
 If Windows Firewall asks, "private networks" is enough: everything talks over 127.0.0.1.
 
+**With ITA-DS:** its Windows download includes this simulator. Open the **Simulator** tab, click **Start vehicle**, and fly from **Fly**; see [Ground station: ITA-DS](../ita-ds.md).
+
 No ground station? Double-click **`2-Scripted-flight.bat`** instead: it flies a whole takeoff–hover–land on its own and prints the result.
 
 ## Option B — Linux or macOS

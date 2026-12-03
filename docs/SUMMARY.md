@@ -27,6 +27,7 @@
 - [System identification](system-identification.md)
 - [Indoor flight](indoor-flight.md)
 - [Python / Gymnasium](python-gym.md)
+- [Ground station: ITA-DS](ita-ds.md)
 - [Troubleshooting](troubleshooting.md)
 
 # Targets
